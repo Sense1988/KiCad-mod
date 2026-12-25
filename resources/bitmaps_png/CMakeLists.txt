@@ -351,6 +351,7 @@ set( BMAPS_MID
     icon_pcbcalculator_24
     icon_pcbnew_24
     icon_pcm_24
+    icon_altium_intlib_24
     import3d
     image
     import_brd_file
@@ -639,6 +640,7 @@ set( BMAPS_BIG
     icon_pagelayout_editor
     icon_pcbcalculator
     icon_pcm
+    icon_altium_intlib
     reannotate_down_left
     reannotate_down_right
     reannotate_left_down
@@ -665,6 +667,7 @@ set( BMAPS_64
     icon_bitmap2component
     icon_pcbcalculator
     icon_pcm
+    icon_altium_intlib
     )
 
 # 128 x 128 for icon sets
@@ -681,6 +684,7 @@ set( BMAPS_128
     icon_bitmap2component
     icon_pcbcalculator
     icon_pcm
+    icon_altium_intlib
     )
 
 # 256 x 256 for icon sets (windows namely)
@@ -697,6 +701,7 @@ set( BMAPS_256
     icon_bitmap2component
     icon_pcbcalculator
     icon_pcm
+    icon_altium_intlib
     )
 
 # Teardrop images (275x130 native size) for teardrop dialogs

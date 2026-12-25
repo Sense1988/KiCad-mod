@@ -5116,4 +5116,23 @@ void BuildBitmapInfo( std::unordered_map<BITMAPS, std::vector<BITMAP_INFO>>& aBi
     aBitmapInfoCache[BITMAPS::constraint_via_style].emplace_back( BITMAPS::constraint_via_style, wxT( "constraint_via_style_dark.png" ), -1, wxT( "dark" ) );
     aBitmapInfoCache[BITMAPS::constraint_vias_under_smd].emplace_back( BITMAPS::constraint_vias_under_smd, wxT( "constraint_vias_under_smd_dark.png" ), -1, wxT( "dark" ) );
 
+    aBitmapInfoCache[BITMAPS::icon_altium_intlib].emplace_back( BITMAPS::icon_altium_intlib, wxT( "icon_altium_intlib_48.png" ), 48, wxT( "light" ) );
+    aBitmapInfoCache[BITMAPS::icon_altium_intlib].emplace_back( BITMAPS::icon_altium_intlib, wxT( "icon_altium_intlib_dark_48.png" ), 48, wxT( "dark" ) );
+    aBitmapInfoCache[BITMAPS::icon_altium_intlib].emplace_back( BITMAPS::icon_altium_intlib, wxT( "icon_altium_intlib_64.png" ), 64, wxT( "light" ) );
+    aBitmapInfoCache[BITMAPS::icon_altium_intlib].emplace_back( BITMAPS::icon_altium_intlib, wxT( "icon_altium_intlib_dark_64.png" ), 64, wxT( "dark" ) );
+    aBitmapInfoCache[BITMAPS::icon_altium_intlib].emplace_back( BITMAPS::icon_altium_intlib, wxT( "icon_altium_intlib_128.png" ), 128, wxT( "light" ) );
+    aBitmapInfoCache[BITMAPS::icon_altium_intlib].emplace_back( BITMAPS::icon_altium_intlib, wxT( "icon_altium_intlib_dark_128.png" ), 128, wxT( "dark" ) );
+    aBitmapInfoCache[BITMAPS::icon_altium_intlib].emplace_back( BITMAPS::icon_altium_intlib, wxT( "icon_altium_intlib_256.png" ), 256, wxT( "light" ) );
+    aBitmapInfoCache[BITMAPS::icon_altium_intlib].emplace_back( BITMAPS::icon_altium_intlib, wxT( "icon_altium_intlib_dark_256.png" ), 256, wxT( "dark" ) );
+    aBitmapInfoCache[BITMAPS::icon_altium_intlib_24].emplace_back( BITMAPS::icon_altium_intlib_24, wxT( "icon_altium_intlib_24_16.png" ), 16, wxT( "light" ) );
+    aBitmapInfoCache[BITMAPS::icon_altium_intlib_24].emplace_back( BITMAPS::icon_altium_intlib_24, wxT( "icon_altium_intlib_24_dark_16.png" ), 16, wxT( "dark" ) );
+    aBitmapInfoCache[BITMAPS::icon_altium_intlib_24].emplace_back( BITMAPS::icon_altium_intlib_24, wxT( "icon_altium_intlib_24_24.png" ), 24, wxT( "light" ) );
+    aBitmapInfoCache[BITMAPS::icon_altium_intlib_24].emplace_back( BITMAPS::icon_altium_intlib_24, wxT( "icon_altium_intlib_24_dark_24.png" ), 24, wxT( "dark" ) );
+    aBitmapInfoCache[BITMAPS::icon_altium_intlib_24].emplace_back( BITMAPS::icon_altium_intlib_24, wxT( "icon_altium_intlib_24_32.png" ), 32, wxT( "light" ) );
+    aBitmapInfoCache[BITMAPS::icon_altium_intlib_24].emplace_back( BITMAPS::icon_altium_intlib_24, wxT( "icon_altium_intlib_24_dark_32.png" ), 32, wxT( "dark" ) );
+    aBitmapInfoCache[BITMAPS::icon_altium_intlib_24].emplace_back( BITMAPS::icon_altium_intlib_24, wxT( "icon_altium_intlib_24_48.png" ), 48, wxT( "light" ) );
+    aBitmapInfoCache[BITMAPS::icon_altium_intlib_24].emplace_back( BITMAPS::icon_altium_intlib_24, wxT( "icon_altium_intlib_24_dark_48.png" ), 48, wxT( "dark" ) );
+    aBitmapInfoCache[BITMAPS::icon_altium_intlib_24].emplace_back( BITMAPS::icon_altium_intlib_24, wxT( "icon_altium_intlib_24_64.png" ), 64, wxT( "light" ) );
+    aBitmapInfoCache[BITMAPS::icon_altium_intlib_24].emplace_back( BITMAPS::icon_altium_intlib_24, wxT( "icon_altium_intlib_24_dark_64.png" ), 64, wxT( "dark" ) );
+
 };

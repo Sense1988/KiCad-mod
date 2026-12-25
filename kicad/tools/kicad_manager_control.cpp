@@ -49,6 +49,7 @@
 #include <git/git_clone_handler.h>
 #include <gestfich.h>
 #include <paths.h>
+#include <env_vars.h>
 #include <wx/dir.h>
 #include <wx/filedlg.h>
 #include "dialog_pcm.h"
@@ -59,6 +60,79 @@
 #include <launch_ext.h>
 
 #include "widgets/filedlg_new_project.h"
+#include <sch_io/sch_io_mgr.h>
+#include <pcb_io/pcb_io_mgr.h>
+#include <cli/exit_codes.h>
+#include <jobs/job_sym_upgrade.h>
+#include <jobs/job_fp_upgrade.h>
+#include <libraries/library_manager.h>
+#include <libraries/library_table.h>
+#include <reporter.h>
+#include <widgets/wx_progress_reporters.h>
+#include <wx/file.h>
+#include <wx/filefn.h>
+#include <wx/filename.h>
+#include <wx/msgdlg.h>
+#include <wx/regex.h>
+#include <algorithm>
+#include <set>
+
+namespace
+{
+int countConvertedSymbols( const wxString& aPath )
+{
+    // Count top-level symbols only.  In a .kicad_sym file each top-level symbol
+    // starts with exactly one tab followed by "(symbol \"", while its sub-units
+    // (NAME_1_1, etc.) are indented with two tabs.  A plain line scan avoids the
+    // wxRegEx match-offset loop, which can fail to advance on certain symbol
+    // names and hang the UI thread.
+    wxFile file;
+
+    if( !file.Open( aPath, wxFile::read ) )
+        return 0;
+
+    const wxFileOffset len = file.Length();
+
+    if( len <= 0 )
+        return 0;
+
+    std::string data( static_cast<size_t>( len ), '\0' );
+    file.Read( data.data(), static_cast<size_t>( len ) );
+
+    const wxString     text = wxString::FromUTF8( data );
+    const wxString     topLevel = wxS( "\t(symbol \"" );
+    int                count = 0;
+    size_t             lineStart = 0;
+
+    while( lineStart < text.Len() )
+    {
+        const size_t lineEnd = text.Find( wxS( '\n' ), lineStart );
+        const size_t stop = ( lineEnd == wxString::npos ) ? text.Len() : lineEnd;
+
+        if( text.Mid( lineStart, stop - lineStart ).StartsWith( topLevel ) )
+            count++;
+
+        if( lineEnd == wxString::npos )
+            break;
+
+        lineStart = lineEnd + 1;
+    }
+
+    return count;
+}
+
+
+int countConvertedFootprints( const wxString& aDir )
+{
+    if( !wxDirExists( aDir ) )
+        return 0;
+
+    wxArrayString files;
+    wxDir::GetAllFiles( aDir, &files, wxS( "*.kicad_mod" ) );
+    return static_cast<int>( files.GetCount() );
+}
+}
+
 
 KICAD_MANAGER_CONTROL::KICAD_MANAGER_CONTROL() :
         TOOL_INTERACTIVE( "kicad.Control" ),
@@ -493,8 +567,10 @@ int KICAD_MANAGER_CONTROL::openProject( const wxString& aDefaultDir )
                         + "|" + FILEEXT::ProjectFileWildcard()
                         + "|" + FILEEXT::LegacyProjectFileWildcard();
 
+    // Several projects can be selected: the first one is opened, the other ones are listed
+    // in the project tree pane
     wxFileDialog dlg( m_frame, _( "Open Existing Project" ), aDefaultDir, wxEmptyString, wildcard,
-                      wxFD_OPEN | wxFD_FILE_MUST_EXIST );
+                      wxFD_OPEN | wxFD_FILE_MUST_EXIST | wxFD_MULTIPLE );
 
     dlg.AddShortcut( PATHS::GetDefaultUserProjectsPath() );
 
@@ -503,20 +579,38 @@ int KICAD_MANAGER_CONTROL::openProject( const wxString& aDefaultDir )
     if( dlg.ShowModal() == wxID_CANCEL )
         return -1;
 
-    wxFileName pro( dlg.GetPath() );
+    wxArrayString         paths;
+    std::vector<wxString> projects;
 
-    if( !pro.IsAbsolute() )
-        pro.MakeAbsolute();
+    dlg.GetPaths( paths );
 
-    // You'd think wxFD_FILE_MUST_EXIST and the wild-cards would enforce these.  Sentry
-    // indicates otherwise (at least on MSW).
-    if( !pro.Exists() || (   pro.GetExt() != FILEEXT::ProjectFileExtension
-                          && pro.GetExt() != FILEEXT::LegacyProjectFileExtension ) )
+    for( const wxString& path : paths )
     {
-        return -1;
+        wxFileName pro( path );
+
+        if( !pro.IsAbsolute() )
+            pro.MakeAbsolute();
+
+        // You'd think wxFD_FILE_MUST_EXIST and the wild-cards would enforce these.  Sentry
+        // indicates otherwise (at least on MSW).
+        if( pro.Exists() && (   pro.GetExt() == FILEEXT::ProjectFileExtension
+                             || pro.GetExt() == FILEEXT::LegacyProjectFileExtension ) )
+        {
+            projects.push_back( pro.GetFullPath() );
+        }
     }
 
-    m_frame->LoadProject( pro );
+    if( projects.empty() )
+        return -1;
+
+    m_frame->LoadProject( wxFileName( projects.front() ) );
+
+    if( projects.size() > 1 )
+    {
+        projects.erase( projects.begin() );
+        m_frame->AddProjectsToTree( projects );
+        m_frame->ReCreateTreePrj();
+    }
 
     return 0;
 }
@@ -555,7 +649,7 @@ int KICAD_MANAGER_CONTROL::OpenJobsetFile( const TOOL_EVENT& aEvent )
 
 int KICAD_MANAGER_CONTROL::CloseProject( const TOOL_EVENT& aEvent )
 {
-    m_frame->CloseProject( true );
+    m_frame->CloseActiveProject();
     return 0;
 }
 
@@ -743,6 +837,50 @@ int KICAD_MANAGER_CONTROL::ShowPlayer( const TOOL_EVENT& aEvent )
     FRAME_T       playerType = aEvent.Parameter<FRAME_T>();
     KIWAY_PLAYER* player;
 
+#ifdef __WXMSW__
+    // The project manager shows the editors of the selected project in an editors window of
+    // their own, in the instance of KiCad hosting the editors of that project
+    if( !m_frame->IsEditorHostMode() )
+    {
+        if( playerType == FRAME_SCH_SYMBOL_EDITOR || playerType == FRAME_FOOTPRINT_EDITOR )
+        {
+            wxString project = m_frame->GetSelectedProjectFile();
+
+            if( !project.empty() )
+            {
+                m_frame->OpenEditorsWindow( project, playerType == FRAME_SCH_SYMBOL_EDITOR
+                                                             ? wxS( "lib-sym" )
+                                                             : wxS( "lib-fp" ) );
+                return 0;
+            }
+
+            m_frame->ShowLibraryEditors();
+            return 0;
+        }
+
+        wxString project = m_frame->GetSelectedProjectFile();
+
+        if( project.empty() )
+        {
+            if( playerType == FRAME_SCH )
+                DisplayInfoMessage( m_frame, _( "Create (or open) a project to edit a schematic." ), wxEmptyString );
+            else if( playerType == FRAME_PCB_EDITOR )
+                DisplayInfoMessage( m_frame, _( "Create (or open) a project to edit a pcb." ), wxEmptyString );
+            else
+                DisplayInfoMessage( m_frame, _( "Create (or open) a project to edit it." ), wxEmptyString );
+
+            return -1;
+        }
+
+        if( playerType == FRAME_SCH )
+            m_frame->OpenEditorsWindow( project, wxS( "sch" ) );
+        else if( playerType == FRAME_PCB_EDITOR )
+            m_frame->OpenEditorsWindow( project, wxS( "pcb" ) );
+
+        return 0;
+    }
+#endif
+
     if( playerType == FRAME_SCH && !m_frame->IsProjectActive() )
     {
         DisplayInfoMessage( m_frame, _( "Create (or open) a project to edit a schematic." ), wxEmptyString );
@@ -873,10 +1011,104 @@ int KICAD_MANAGER_CONTROL::Execute( const TOOL_EVENT& aEvent )
     if( aEvent.Parameter<wxString*>() )
         param = *aEvent.Parameter<wxString*>();
     else if( aEvent.IsAction( &KICAD_MANAGER_ACTIONS::viewGerbers ) && m_frame->IsProjectActive() )
-        param = m_frame->Prj().GetProjectPath();
+        param = m_frame->GetSelectedProjectPath();
 
     COMMON_CONTROL* commonControl = m_toolMgr->GetTool<COMMON_CONTROL>();
     return commonControl->Execute( execFile, param );
+}
+
+
+int KICAD_MANAGER_CONTROL::EditLibraries( const TOOL_EVENT& aEvent )
+{
+#ifdef __WXMSW__
+    // The library editors are shown in their own window, in the instance of KiCad hosting them
+    if( !m_frame->IsEditorHostMode() )
+    {
+        wxString project = m_frame->GetSelectedProjectFile();
+
+        if( !project.empty() )
+        {
+            m_frame->OpenEditorsWindow( project, wxS( "lib" ) );
+            return 0;
+        }
+    }
+#endif
+
+    m_frame->ShowLibraryEditors();
+
+    return 0;
+}
+
+
+int KICAD_MANAGER_CONTROL::EditDrawingSheet( const TOOL_EVENT& aEvent )
+{
+#ifndef __WXMSW__
+    // Only on Windows is the drawing sheet editor shown on a tab of the editors window:
+    // elsewhere it stays a program of its own
+    return Execute( aEvent );
+#else
+    // The project manager shows the drawing sheet editor in the editors window of the
+    // selected project, in the instance of KiCad hosting the editors of that project
+    if( !m_frame->IsEditorHostMode() )
+    {
+        wxString project = m_frame->GetSelectedProjectFile();
+
+        if( !project.empty() )
+        {
+            m_frame->OpenEditorsWindow( project, wxS( "ds" ) );
+            return 0;
+        }
+    }
+
+    wxString file;
+
+    if( aEvent.Parameter<wxString*>() )
+        file = *aEvent.Parameter<wxString*>();
+
+    KIWAY_PLAYER* player = nullptr;
+
+    try
+    {
+        player = m_frame->Kiway().Player( FRAME_PL_EDITOR, true );
+    }
+    catch( const IO_ERROR& err )
+    {
+        wxLogError( _( "Application failed to load:\n" ) + err.What() );
+        return -1;
+    }
+
+    if( !player )
+    {
+        wxLogError( _( "Application cannot start." ) );
+        return -1;
+    }
+
+    if( !file.IsEmpty() && file != player->GetCurrentFileName() )
+    {
+        // The drawing sheet being edited is not thrown away: it may have unsaved changes
+        if( player->IsContentModified() )
+        {
+            DisplayInfoMessage( m_frame, _( "The drawing sheet being edited has unsaved changes.\n"
+                                            "Save or discard them before opening another one." ) );
+        }
+        else
+        {
+            std::vector<wxString> fileList{ file };
+
+            if( !player->OpenProjectFiles( fileList ) )
+                return -1;
+        }
+    }
+
+    // Needed on Windows, other platforms do not use it, but it creates no issue
+    if( player->IsIconized() )
+        player->Iconize( false );
+
+    player->Show( true );
+    player->Raise();
+
+    return 0;
+#endif
 }
 
 
@@ -939,6 +1171,366 @@ int KICAD_MANAGER_CONTROL::ShowPluginManager( const TOOL_EVENT& aEvent )
 }
 
 
+int KICAD_MANAGER_CONTROL::ImportAltiumFile( const TOOL_EVENT& aEvent )
+{
+    m_frame->SetFocus();
+    wxSafeYield();
+
+    const wxString wildcard =
+            _( "所有支持的 Altium 格式" )
+            + wxS( " (*.IntLib;*.SchLib;*.PcbLib;*.SchDoc;*.PcbDoc;*.PrjPcb;*.CSPcbDoc;*.CMPcbDoc;*.SWPcbDoc)"
+                   "|*.IntLib;*.intlib;*.SchLib;*.schlib;*.PcbLib;*.pcblib;*.SchDoc;*.schdoc;"
+                   "*.PcbDoc;*.pcbdoc;*.PrjPcb;*.prjpcb;*.CSPcbDoc;*.cspcbdoc;*.CMPcbDoc;*.cmpcbdoc;"
+                   "*.SWPcbDoc;*.swpcbdoc|" )
+            + _( "Altium 集成库" ) + wxS( " (*.IntLib)|*.IntLib;*.intlib|" )
+            + _( "Altium 符号库" ) + wxS( " (*.SchLib)|*.SchLib;*.schlib|" )
+            + _( "Altium 封装库" ) + wxS( " (*.PcbLib)|*.PcbLib;*.pcblib|" )
+            + _( "Altium 原理图" ) + wxS( " (*.SchDoc)|*.SchDoc;*.schdoc|" )
+            + _( "Altium PCB" ) + wxS( " (*.PcbDoc)|*.PcbDoc;*.pcbdoc|" )
+            + _( "Altium 工程" ) + wxS( " (*.PrjPcb)|*.PrjPcb;*.prjpcb|" )
+            + _( "所有文件" ) + wxS( " (*.*)|*.*" );
+
+    wxFileDialog fileDlg( m_frame, _( "Altium Designer转换" ), m_frame->GetMruPath(), wxEmptyString,
+                          wildcard, wxFD_OPEN | wxFD_FILE_MUST_EXIST | wxFD_MULTIPLE );
+
+    wxArrayString inputPaths;
+
+    if( fileDlg.ShowModal() == wxID_CANCEL )
+        return 0;
+
+    fileDlg.GetPaths( inputPaths );
+
+    if( inputPaths.IsEmpty() )
+        return 0;
+
+    m_frame->SetMruPath( wxFileName( inputPaths[0] ).GetPath() );
+
+    // Converted libraries belong in KiCad's own library folders, not next to the
+    // source Altium files.  Resolve the configured versioned env vars and create
+    // the folders once for the whole selection.
+    const ENV_VAR_MAP& envVars = Pgm().GetLocalEnvVariables();
+
+    auto resolveLibDir = [&envVars]( const wxString& aBaseName,
+                                     const wxString& aFallback ) -> wxString
+    {
+        std::optional<wxString> configured =
+                ENV_VAR::GetVersionedEnvVarValue( envVars, aBaseName );
+
+        wxString dir = configured.value_or( aFallback );
+
+        if( !dir.IsEmpty() && !wxDirExists( dir ) )
+            wxFileName::Mkdir( dir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL );
+
+        return dir;
+    };
+
+    const wxString symOutDir = resolveLibDir( wxS( "SYMBOL_DIR" ),
+                                               PATHS::GetStockSymbolsPath() );
+    const wxString fpOutDir = resolveLibDir( wxS( "FOOTPRINT_DIR" ),
+                                              PATHS::GetStockFootprintsPath() );
+
+    const wxString symTablePath = wxFileName( symOutDir, wxS( "sym-lib-table" ) ).GetFullPath();
+    const wxString fpTablePath  = wxFileName( fpOutDir, wxS( "fp-lib-table" ) ).GetFullPath();
+
+    KIWAY& kiway = m_frame->Kiway();
+
+    // Converted libraries are registered in chained tables, not in the global
+    // table shown in Preferences -> Manage Libraries.
+    auto addLib = [&]( LIBRARY_TABLE_TYPE aType, const wxString& aTablePath,
+                       const wxString& aUri, const wxString& aLibName,
+                       bool& aExisting, bool& aError ) -> bool
+    {
+        wxFileName tableFn( aTablePath );
+
+        if( !tableFn.FileExists() )
+        {
+            const wxString stockTable = LIBRARY_MANAGER::StockTablePath( aType );
+
+            if( !wxFileExists( stockTable ) || !wxCopyFile( stockTable, aTablePath ) )
+            {
+                aError = true;
+                return false;
+            }
+        }
+
+        LIBRARY_TABLE table( tableFn, LIBRARY_TABLE_SCOPE::GLOBAL, aType );
+
+        if( !table.IsOk() )
+        {
+            aError = true;
+            return false;
+        }
+
+        if( table.HasRow( aLibName ) )
+        {
+            aExisting = true;
+            return false;
+        }
+
+        LIBRARY_TABLE_ROW& row = table.InsertRow();
+        row.SetNickname( aLibName );
+        row.SetURI( aUri );
+        row.SetType( wxT( "KiCad" ) );
+        row.SetDescription( _( "Converted from Altium library" ) );
+
+        if( !table.Save().has_value() )
+        {
+            aError = true;
+            return false;
+        }
+
+        return true;
+    };
+
+    wxString            summary;
+    bool                hadWarnings = false;
+    bool                anyAdded = false;
+    bool                anyExisting = false;
+    bool                tableError = false;
+    std::set<wxString>  processedLibNames;
+    std::set<wxString>  pinnedSymbolLibs;
+    std::set<wxString>  pinnedFootprintLibs;
+
+    for( const wxString& inputPath : inputPaths )
+    {
+        const wxString fileLabel = wxFileName( inputPath ).GetFullName();
+        const wxString ext = wxFileName( inputPath ).GetExt().Lower();
+
+        // Project / schematic / board files: convert into a KiCad project folder.
+        if( ext == wxS( "prjpcb" ) || ext == wxS( "schdoc" ) || ext == wxS( "pcbdoc" )
+            || ext == wxS( "cspcbdoc" ) || ext == wxS( "cmpcbdoc" ) || ext == wxS( "swpcbdoc" ) )
+        {
+            m_frame->ImportNonKiCadProjectFromPath( inputPath, { "SchDoc" },
+                                                    { "PcbDoc", "CSPcbDoc", "CMPcbDoc", "SWPcbDoc" },
+                                                    SCH_IO_MGR::SCH_ALTIUM,
+                                                    PCB_IO_MGR::ALTIUM_DESIGNER );
+            summary << wxString::Format( _( "已提交转换工程/原理图/PCB文件: %s\n" ), fileLabel );
+            continue;
+        }
+
+        if( ext != wxS( "intlib" ) && ext != wxS( "schlib" ) && ext != wxS( "pcblib" ) )
+        {
+            summary << wxString::Format( _( "跳过不支持的文件 %s（类型: .%s）\n" ),
+                                         fileLabel, ext );
+            hadWarnings = true;
+            continue;
+        }
+
+        const bool doSym = ( ext == wxS( "intlib" ) || ext == wxS( "schlib" ) );
+        const bool doFp = ( ext == wxS( "intlib" ) || ext == wxS( "pcblib" ) );
+
+        wxFileName srcFn( inputPath );
+        const wxString libName = srcFn.GetName();
+
+        if( libName.IsEmpty() )
+        {
+            summary << wxString::Format( _( "跳过无法确定为库名的文件: %s\n" ), fileLabel );
+            hadWarnings = true;
+            continue;
+        }
+
+        if( !processedLibNames.insert( libName ).second )
+        {
+            summary << wxString::Format( _( "跳过重复库名 %s（文件: %s）\n" ),
+                                         libName, fileLabel );
+            hadWarnings = true;
+            continue;
+        }
+
+        wxFileName symFn( symOutDir, libName + wxS( ".kicad_sym" ) );
+        symFn.MakeAbsolute();
+        const wxString symPath = symFn.GetFullPath();
+
+        wxFileName fpFn( fpOutDir, libName + wxS( ".pretty" ) );
+        fpFn.MakeAbsolute();
+        const wxString fpPath = fpFn.GetFullPath();
+
+        wxString existing;
+
+        if( doSym && wxFileExists( symPath ) )
+            existing << wxS( "\n" ) << symPath;
+
+        if( doFp && wxDirExists( fpPath ) )
+            existing << wxS( "\n" ) << fpPath;
+
+        if( !existing.IsEmpty() )
+        {
+            wxString msg = wxString::Format( _( "以下目标已存在:\n%s\n\n是否覆盖?" ), existing );
+            wxMessageDialog confirm( m_frame, msg, _( "确认覆盖" ),
+                                     wxYES_NO | wxNO_DEFAULT | wxICON_WARNING );
+            confirm.SetYesNoLabels( _( "覆盖" ), _( "取消" ) );
+
+            if( confirm.ShowModal() != wxID_YES )
+            {
+                summary << wxString::Format( _( "已跳过 %s（取消覆盖）\n" ), fileLabel );
+                hadWarnings = true;
+                continue;
+            }
+
+            if( doSym && wxFileExists( symPath ) )
+                wxRemoveFile( symPath );
+
+            if( doFp && wxDirExists( fpPath ) )
+                wxFileName::Rmdir( fpPath, wxPATH_RMDIR_RECURSIVE );
+        }
+
+        WX_STRING_REPORTER reporter;
+
+        JOB_SYM_UPGRADE symJob;
+        symJob.m_libraryPath = inputPath;
+        symJob.m_outputLibraryPath = symPath;
+
+        JOB_FP_UPGRADE fpJob;
+        fpJob.m_libraryPath = inputPath;
+        fpJob.m_outputLibraryPath = fpPath;
+
+        int symCode = CLI::EXIT_CODES::ERR_UNKNOWN;
+        int fpCode = CLI::EXIT_CODES::ERR_UNKNOWN;
+
+        {
+            WX_PROGRESS_REPORTER progress( m_frame,
+                                           wxString::Format( _( "Altium 库转换: %s" ), fileLabel ),
+                                           ( doSym && doFp ) ? 2 : 1, PR_NO_ABORT );
+
+            if( doSym )
+            {
+                symCode = kiway.ProcessJob( KIWAY::FACE_SCH, &symJob, &reporter, &progress );
+
+                if( doFp )
+                    progress.AdvancePhase( _( "正在转换封装库..." ) );
+            }
+
+            if( doFp )
+                fpCode = kiway.ProcessJob( KIWAY::FACE_PCB, &fpJob, &reporter, &progress );
+        }
+
+        const bool symOk = !doSym || ( symCode == CLI::EXIT_CODES::OK );
+        const bool fpOk = !doFp || ( fpCode == CLI::EXIT_CODES::OK );
+
+        const int symCount = ( doSym && symOk ) ? countConvertedSymbols( symPath ) : 0;
+        const int fpCount = ( doFp && fpOk ) ? countConvertedFootprints( fpPath ) : 0;
+
+        bool symAdded = false;
+        bool fpAdded = false;
+        bool fileExisting = false;
+        bool fileTableError = false;
+
+        if( doSym && symOk )
+        {
+            symAdded = addLib( LIBRARY_TABLE_TYPE::SYMBOL, symTablePath, symPath, libName,
+                               fileExisting, fileTableError );
+        }
+
+        if( doFp && fpOk )
+        {
+            fpAdded = addLib( LIBRARY_TABLE_TYPE::FOOTPRINT, fpTablePath, fpPath, libName,
+                              fileExisting, fileTableError );
+        }
+
+        if( symAdded || fileExisting )
+            pinnedSymbolLibs.insert( libName );
+
+        if( fpAdded || fileExisting )
+            pinnedFootprintLibs.insert( libName );
+
+        anyAdded |= symAdded || fpAdded;
+        anyExisting |= fileExisting;
+        tableError |= fileTableError;
+
+        summary << wxS( "\n" ) << fileLabel << wxS( ":\n" );
+
+        if( doSym )
+        {
+            if( symOk )
+                summary << wxString::Format( _( "符号库: %s（%d 个符号）\n" ), symPath, symCount );
+            else
+                summary << wxString::Format( _( "符号库转换失败: %s\n" ), symPath );
+        }
+
+        if( doFp )
+        {
+            if( fpOk )
+                summary << wxString::Format( _( "封装库: %s（%d 个封装）\n" ), fpPath, fpCount );
+            else
+                summary << wxString::Format( _( "封装库转换失败: %s\n" ), fpPath );
+        }
+
+        if( symAdded || fpAdded )
+            summary << _( "已写入 KiCad 库链式表。\n" );
+
+        if( fileExisting )
+            summary << _( "库名已存在于库链式表，未重复添加。\n" );
+
+        if( fileTableError )
+            summary << _( "写入库链式表时出错。\n" );
+
+        if( !symOk || !fpOk )
+        {
+            hadWarnings = true;
+            wxString details = reporter.GetMessages();
+
+            if( !details.IsEmpty() )
+                summary << wxS( "\n" ) << details;
+        }
+    }
+
+    if( !pinnedSymbolLibs.empty() || !pinnedFootprintLibs.empty() )
+    {
+        COMMON_SETTINGS* cfg = Pgm().GetCommonSettings();
+
+        auto pinLibs = []( std::vector<wxString>& aPinned,
+                           const std::set<wxString>& aNames )
+        {
+            for( const wxString& name : aNames )
+            {
+                if( std::find( aPinned.begin(), aPinned.end(), name ) == aPinned.end() )
+                    aPinned.push_back( name );
+            }
+        };
+
+        pinLibs( cfg->m_Session.pinned_symbol_libs, pinnedSymbolLibs );
+        pinLibs( cfg->m_Session.pinned_fp_libs, pinnedFootprintLibs );
+        cfg->SaveToFile( Pgm().GetSettingsManager().GetPathForSettingsFile( cfg ) );
+    }
+
+    if( anyAdded || !pinnedSymbolLibs.empty() || !pinnedFootprintLibs.empty() )
+    {
+        Pgm().GetLibraryManager().LoadGlobalTables(
+                { LIBRARY_TABLE_TYPE::SYMBOL, LIBRARY_TABLE_TYPE::FOOTPRINT } );
+
+        // This is the same preload used at startup.  It repopulates the library
+        // adapters and sends MAIL_RELOAD_LIB to open editor/viewer frames once
+        // loading finishes, so converted libraries appear without a restart.
+        m_frame->PreloadAllLibraries();
+
+        // Refresh frames that do not receive MAIL_RELOAD_LIB from the preload.
+        std::string payload;
+        kiway.ExpressMail( FRAME_FOOTPRINT_VIEWER, MAIL_RELOAD_LIB, payload );
+
+        summary << _( "\n已重新加载 KiCad 符号库和封装库列表。\n" );
+    }
+
+    if( !pinnedSymbolLibs.empty() || !pinnedFootprintLibs.empty() )
+        summary << _( "已将转换后的库置顶并添加星标。\n" );
+
+    if( anyExisting )
+        summary << _( "部分库名已存在于库链式表，未重复添加。\n" );
+
+    if( tableError )
+    {
+        hadWarnings = true;
+        summary << _( "写入库链式表时出错。\n" );
+    }
+
+    if( summary.IsEmpty() )
+        summary << _( "未选择可转换的文件。\n" );
+
+    wxMessageBox( summary, _( "Altium Designer转换" ),
+                  wxOK | ( hadWarnings ? wxICON_WARNING : wxICON_INFORMATION ), m_frame );
+
+    return 0;
+}
+
 void KICAD_MANAGER_CONTROL::setTransitions()
 {
     Go( &KICAD_MANAGER_CONTROL::NewProject,         KICAD_MANAGER_ACTIONS::newProject.MakeEvent() );
@@ -968,11 +1560,13 @@ void KICAD_MANAGER_CONTROL::setTransitions()
     Go( &KICAD_MANAGER_CONTROL::Execute,            KICAD_MANAGER_ACTIONS::viewGerbers.MakeEvent() );
     Go( &KICAD_MANAGER_CONTROL::Execute,            KICAD_MANAGER_ACTIONS::convertImage.MakeEvent() );
     Go( &KICAD_MANAGER_CONTROL::Execute,            KICAD_MANAGER_ACTIONS::showCalculator.MakeEvent() );
-    Go( &KICAD_MANAGER_CONTROL::Execute,            KICAD_MANAGER_ACTIONS::editDrawingSheet.MakeEvent() );
+    Go( &KICAD_MANAGER_CONTROL::EditDrawingSheet,   KICAD_MANAGER_ACTIONS::editDrawingSheet.MakeEvent() );
+    Go( &KICAD_MANAGER_CONTROL::EditLibraries,      KICAD_MANAGER_ACTIONS::editLibraries.MakeEvent() );
     Go( &KICAD_MANAGER_CONTROL::Execute,            KICAD_MANAGER_ACTIONS::openTextEditor.MakeEvent() );
 
     Go( &KICAD_MANAGER_CONTROL::Execute,            KICAD_MANAGER_ACTIONS::editOtherSch.MakeEvent() );
     Go( &KICAD_MANAGER_CONTROL::Execute,            KICAD_MANAGER_ACTIONS::editOtherPCB.MakeEvent() );
 
     Go( &KICAD_MANAGER_CONTROL::ShowPluginManager,  KICAD_MANAGER_ACTIONS::showPluginManager.MakeEvent() );
+    Go( &KICAD_MANAGER_CONTROL::ImportAltiumFile,   KICAD_MANAGER_ACTIONS::importAltiumFile.MakeEvent() );
 }

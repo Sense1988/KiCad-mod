@@ -387,16 +387,16 @@ private:
     std::function<void( ValueType )> m_setter;
 };
 
-#ifdef __WINDOWS__
+#if defined( __WINDOWS__ ) && !defined( __clang__ )
 template class KICOMMON_API PARAM_LAMBDA<bool>;
 template class KICOMMON_API PARAM_LAMBDA<int>;
 template class KICOMMON_API PARAM_LAMBDA<nlohmann::json>;
 template class KICOMMON_API PARAM_LAMBDA<std::string>;
 #else
-extern template class APIVISIBLE PARAM_LAMBDA<bool>;
-extern template class APIVISIBLE PARAM_LAMBDA<int>;
-extern template class APIVISIBLE PARAM_LAMBDA<nlohmann::json>;
-extern template class APIVISIBLE PARAM_LAMBDA<std::string>;
+extern template class KICOMMON_API PARAM_LAMBDA<bool>;
+extern template class KICOMMON_API PARAM_LAMBDA<int>;
+extern template class KICOMMON_API PARAM_LAMBDA<nlohmann::json>;
+extern template class KICOMMON_API PARAM_LAMBDA<std::string>;
 #endif
 
 /**
@@ -584,7 +584,7 @@ protected:
 };
 
 
-#ifdef __WINDOWS__
+#if defined( __WINDOWS__ ) && !defined( __clang__ )
 template class KICOMMON_API PARAM_LIST<bool>;
 template class KICOMMON_API PARAM_LIST<int>;
 template class KICOMMON_API PARAM_LIST<double>;
@@ -592,12 +592,12 @@ template class KICOMMON_API PARAM_LIST<KIGFX::COLOR4D>;
 template class KICOMMON_API PARAM_LIST<GRID>;
 template class KICOMMON_API PARAM_LIST<wxString>;
 #else
-extern template class APIVISIBLE PARAM_LIST<bool>;
-extern template class APIVISIBLE PARAM_LIST<int>;
-extern template class APIVISIBLE PARAM_LIST<double>;
-extern template class APIVISIBLE PARAM_LIST<KIGFX::COLOR4D>;
-extern template class APIVISIBLE PARAM_LIST<GRID>;
-extern template class APIVISIBLE PARAM_LIST<wxString>;
+extern template class KICOMMON_API PARAM_LIST<bool>;
+extern template class KICOMMON_API PARAM_LIST<int>;
+extern template class KICOMMON_API PARAM_LIST<double>;
+extern template class KICOMMON_API PARAM_LIST<KIGFX::COLOR4D>;
+extern template class KICOMMON_API PARAM_LIST<GRID>;
+extern template class KICOMMON_API PARAM_LIST<wxString>;
 #endif
 
 
@@ -679,10 +679,10 @@ protected:
     std::set<Type>  m_default;
 };
 
-#ifdef __WINDOWS__
+#if defined( __WINDOWS__ ) && !defined( __clang__ )
 template class KICOMMON_API PARAM_SET<wxString>;
 #else
-extern template class APIVISIBLE PARAM_SET<wxString>;
+extern template class KICOMMON_API PARAM_SET<wxString>;
 #endif
 
 /**
@@ -822,14 +822,14 @@ private:
 };
 
 
-#ifdef __WINDOWS__
+#if defined( __WINDOWS__ ) && !defined( __clang__ )
 template class KICOMMON_API PARAM_MAP<int>;
 template class KICOMMON_API PARAM_MAP<double>;
 template class KICOMMON_API PARAM_MAP<bool>;
 #else
-extern template class APIVISIBLE PARAM_MAP<int>;
-extern template class APIVISIBLE PARAM_MAP<double>;
-extern template class APIVISIBLE PARAM_MAP<bool>;
+extern template class KICOMMON_API PARAM_MAP<int>;
+extern template class KICOMMON_API PARAM_MAP<double>;
+extern template class KICOMMON_API PARAM_MAP<bool>;
 #endif
 
 

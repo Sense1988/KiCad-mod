@@ -1233,6 +1233,13 @@ TOOL_ACTION SCH_ACTIONS::exportNetlist( TOOL_ACTION_ARGS()
         .Tooltip( _( "Export file containing netlist in one of several formats" ) )
         .Icon( BITMAPS::netlist ) );
 
+TOOL_ACTION SCH_ACTIONS::exportAltiumSchDoc( TOOL_ACTION_ARGS()
+        .Name( "eeschema.EditorControl.exportAltiumSchDoc" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Altium" ) )
+        .Tooltip( _( "Export schematic to native Altium Designer .SchDoc format" ) )
+        .Icon( BITMAPS::icon_altium_intlib_24 ) );
+
 TOOL_ACTION SCH_ACTIONS::generateBOM( TOOL_ACTION_ARGS()
         .Name( "eeschema.EditorControl.generateBOM" )
         .Scope( AS_GLOBAL )

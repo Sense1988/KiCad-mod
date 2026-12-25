@@ -564,8 +564,11 @@ void APP_SETTINGS_BASE::addParamsForWindow( WINDOW_SETTINGS* aWindow, const std:
     m_params.emplace_back( new PARAM<bool>( aJsonPath + ".grid.show",
             &aWindow->grid.show, true ) );
 
+    const int defaultGridStyle = ( m_filename == wxS( "pcbnew" )
+                                           || m_filename == wxS( "fpedit" ) ) ? 1 : 2;
+
     m_params.emplace_back( new PARAM<int>( aJsonPath + ".grid.style",
-            &aWindow->grid.style, 0 ) );
+            &aWindow->grid.style, defaultGridStyle ) );  // 0 = dots, 1 = lines, 2 = small crosses
 
     m_params.emplace_back( new PARAM<int>( aJsonPath + ".grid.snap",
             &aWindow->grid.snap, 0 ) );
@@ -575,6 +578,29 @@ void APP_SETTINGS_BASE::addParamsForWindow( WINDOW_SETTINGS* aWindow, const std:
 
     m_params.emplace_back( new PARAM<KIGFX::CROSS_HAIR_MODE>( aJsonPath + ".cursor.cross_hair_mode",
             &aWindow->cursor.cross_hair_mode, KIGFX::CROSS_HAIR_MODE::SMALL_CROSS ) );
+}
+
+
+bool APP_SETTINGS_BASE::LoadFromFile( const wxString& aDirectory )
+{
+    bool loaded = JSON_SETTINGS::LoadFromFile( aDirectory );
+
+    // Keep the custom grid defaults: the PCB and footprint editors use lines while the
+    // other editors use small crosses.  This also normalizes older configs that stored
+    // other styles.
+    if( m_filename == wxS( "pcbnew" ) || m_filename == wxS( "fpedit" ) )
+    {
+        m_Window.grid.style = 1;  // lines
+    }
+    else if( m_filename == wxS( "eeschema" )
+             || m_filename == wxS( "symbol_editor" )
+             || m_filename == wxS( "pl_editor" )
+             || m_filename == wxS( "gerbview" ) )
+    {
+        m_Window.grid.style = 2;  // small crosses
+    }
+
+    return loaded;
 }
 
 

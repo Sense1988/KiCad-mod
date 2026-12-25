@@ -78,6 +78,23 @@ public:
      */
     void EmptyTreePrj();
 
+    /**
+     * @return the project file of the project root the tree item aItem belongs to, or an
+     *         empty string if the item is not (below) a project root.
+     */
+    wxString GetProjectForItem( const wxTreeItemId& aItem );
+
+    /**
+     * @return the project owning the first selected item, or an empty string if no item of a
+     *         listed project is selected.
+     */
+    wxString GetSelectedProject();
+
+    /**
+     * Activates, as a double click does, the item showing aFileName if it is in the tree.
+     */
+    void ActivateFile( const wxString& aFileName );
+
 protected:
     static wxString GetFileExt( TREE_FILE_TYPE type );
 
@@ -96,6 +113,32 @@ protected:
      * @return a PROJECT_TREE_ITEM pointer corresponding to item id aId
      */
     PROJECT_TREE_ITEM* GetItemIdData( wxTreeItemId aId );
+
+    /**
+     * Adds the root item of a project listed in the tree pane, with the files of the
+     * project directory below it.
+     *
+     * @param aParent is the (hidden) tree root.
+     * @param aActive is true for the active project, which is shown in bold.
+     * @return the id of the project root item.
+     */
+    wxTreeItemId addProjectRoot( const wxTreeItemId& aParent, const wxString& aProjectFileName,
+                                 bool aActive );
+
+    /**
+     * @return true if aItem is the root item of one of the listed projects.
+     */
+    bool isProjectRoot( const wxTreeItemId& aItem );
+
+    /**
+     * @return the item showing aFileName, or an invalid item id.
+     */
+    wxTreeItemId findItemByFileName( const wxString& aFileName );
+
+    /**
+     * Selects the item showing aFileName, if any.
+     */
+    void selectItemByFileName( const wxString& aFileName );
 
 private:
     /**
@@ -149,6 +192,11 @@ private:
      * file inside the current project folder)
      */
     void onSwitchToSelectedProject( wxCommandEvent& event );
+
+    /**
+     * Closes the active project, or removes a project which is only listed, from the tree pane
+     */
+    void onCloseProject( wxCommandEvent& event );
 
     /**
      * Idle event handler, used process the selected items at a point in time
@@ -333,7 +381,8 @@ public:
 
 private:
     bool                    m_isRenaming;       // Are we in the process of renaming a file
-    wxTreeItemId            m_root;
+    wxTreeItemId            m_root;             // Root item of the active project
+    std::vector<wxTreeItemId> m_projectRoots;   // Root items of every listed project
     std::vector<wxString>   m_filters;
     wxFileSystemWatcher*    m_watcher;          // file system watcher
     PROJECT_TREE_ITEM*      m_selectedItem;

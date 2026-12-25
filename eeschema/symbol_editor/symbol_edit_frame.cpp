@@ -333,7 +333,8 @@ void SYMBOL_EDIT_FRAME::LoadSettings( APP_SETTINGS_BASE* aCfg )
 
     SCH_BASE_FRAME::LoadSettings( GetSettings() );
 
-    GetRenderSettings()->m_ShowPinsElectricalType = m_settings->m_ShowPinElectricalType;
+    // Custom build: always hide pin electrical types in the Symbol Editor.
+    GetRenderSettings()->m_ShowPinsElectricalType = false;
     GetRenderSettings()->m_ShowHiddenPins = m_settings->m_ShowHiddenPins;
     GetRenderSettings()->m_ShowHiddenFields = m_settings->m_ShowHiddenFields;
     GetRenderSettings()->m_ShowPinAltIcons = m_settings->m_ShowPinAltIcons;
@@ -1564,7 +1565,8 @@ void SYMBOL_EDIT_FRAME::CommonSettingsChanged( int aFlags )
 
     if( SYMBOL_EDITOR_SETTINGS* cfg = GetAppSettings<SYMBOL_EDITOR_SETTINGS>( "symbol_editor" ) )
     {
-        GetRenderSettings()->m_ShowPinsElectricalType = cfg->m_ShowPinElectricalType;
+        // Custom build: always hide pin electrical types in the Symbol Editor.
+        GetRenderSettings()->m_ShowPinsElectricalType = false;
         GetRenderSettings()->m_ShowHiddenPins = cfg->m_ShowHiddenPins;
         GetRenderSettings()->m_ShowHiddenFields = cfg->m_ShowHiddenFields;
         GetRenderSettings()->m_ShowPinAltIcons = cfg->m_ShowPinAltIcons;

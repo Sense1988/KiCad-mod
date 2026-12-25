@@ -62,7 +62,17 @@ void KICAD_MANAGER_FRAME::ImportNonKiCadProject( const wxString& aWindowTitle,
     if( inputdlg.ShowModal() == wxID_CANCEL )
         return;
 
-    wxString inputPath = inputdlg.GetPath();
+    ImportNonKiCadProjectFromPath( inputdlg.GetPath(), aSchFileExtensions, aPcbFileExtensions,
+                                   aSchFileType, aPcbFileType );
+}
+
+
+void KICAD_MANAGER_FRAME::ImportNonKiCadProjectFromPath(
+        const wxString& aInputPath, const std::vector<std::string>& aSchFileExtensions,
+        const std::vector<std::string>& aPcbFileExtensions, int aSchFileType, int aPcbFileType )
+{
+    wxString msg;
+    wxString inputPath = aInputPath;
     bool     isPadsProject = ( aSchFileType == SCH_IO_MGR::SCH_PADS
                                && aPcbFileType == PCB_IO_MGR::PADS );
 

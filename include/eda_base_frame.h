@@ -222,6 +222,24 @@ public:
      */
     void Raise() override;
 
+    /**
+     * Show the frame.  A frame shown on a tab of another window is shown there, on top of
+     * its host, see #EdaFrameShowHook().
+     */
+    bool Show( bool show = true ) override;
+
+    /**
+     * @return true if the frame is shown.  A frame shown on the tab of another window is
+     *         shown even when its tab is not the selected one.
+     */
+    bool IsShownOnScreen() const override;
+
+    /**
+     * Tells whether the frame is shown on the tab of another window whose selected tab is
+     * another one: the frame window is then hidden, but its document stays loaded.
+     */
+    void SetHiddenInHost( bool aHidden ) { m_hiddenInHost = aHidden; }
+
     int GetAutoSaveInterval() const;
 
     bool IsType( FRAME_T aType ) const { return m_ident == aType; }
@@ -891,6 +909,12 @@ private:
     /// Set by #NonUserClose() to indicate that the user did not request the current close.
     bool            m_isNonUserClose;
 
+    /// Set once the frame was shown: a frame still being built is not shown on a tab
+    bool            m_wasShown = false;
+
+    /// The frame is shown on the tab of another window, which shows another tab
+    bool            m_hiddenInHost = false;
+
     /**
      * Associate file extensions with action to execute.
      */
@@ -1016,5 +1040,14 @@ public:
         return *this;
     }
 };
+
+/**
+ * Hook called whenever a frame is shown or raised: the project manager uses it to show an
+ * editor on a tab of one of its windows instead of in a window of its own.
+ */
+using EDA_FRAME_SHOW_HOOK = std::function<void( EDA_BASE_FRAME* )>;
+
+/// @return the hook, which may be empty.  It is set by the project manager
+EDA_FRAME_SHOW_HOOK& EdaFrameShowHook();
 
 #endif  // EDA_BASE_FRAME_H_

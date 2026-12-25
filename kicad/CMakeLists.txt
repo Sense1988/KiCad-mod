@@ -36,7 +36,11 @@ set( KICAD_SRCS
     jobs_runner.cpp
     import_proj.cpp
     import_project.cpp
+    editor_host.cpp
+    editor_tab.cpp
+    editor_tab_bar.cpp
     kicad_manager_frame.cpp
+    editors_window.cpp
     local_history_pane.cpp
     menubar.cpp
     project_template.cpp
@@ -199,6 +203,11 @@ endif()
 
 target_link_libraries( kicad pcm )
 target_link_libraries( kicad-cli pcm )
+
+if( WIN32 )
+    # The editors are shown on tabs of the project manager window, see editor_tab.cpp
+    target_link_libraries( kicad comctl32 dwmapi )
+endif()
 
 install( TARGETS kicad
     DESTINATION ${KICAD_BIN}

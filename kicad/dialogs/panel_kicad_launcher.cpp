@@ -144,17 +144,14 @@ void PANEL_KICAD_LAUNCHER::CreateLaunchers()
                 return btn;
             };
 
+    addLauncher( KICAD_MANAGER_ACTIONS::editLibraries, BITMAPS::icon_libedit,
+                 _( "管理原理图符号库和 PCB 封装库" ) );
+
     addLauncher( KICAD_MANAGER_ACTIONS::editSchematic, BITMAPS::icon_eeschema,
                  _( "Edit the project schematic" ) );
 
-    addLauncher( KICAD_MANAGER_ACTIONS::editSymbols, BITMAPS::icon_libedit,
-                 _( "Edit global and/or project schematic symbol libraries" ) );
-
     addLauncher( KICAD_MANAGER_ACTIONS::editPCB, BITMAPS::icon_pcbnew,
                  _( "Edit the project PCB design" ) );
-
-    addLauncher( KICAD_MANAGER_ACTIONS::editFootprints, BITMAPS::icon_modedit,
-                 _( "Edit global and/or project PCB footprint libraries" ) );
 
     addLauncher( KICAD_MANAGER_ACTIONS::viewGerbers, BITMAPS::icon_gerbview,
                  _( "Preview Gerber files" ) );
@@ -174,6 +171,9 @@ void PANEL_KICAD_LAUNCHER::CreateLaunchers()
                                             != KIPLATFORM::POLICY::PBOOL::DISABLED );
 
     m_frame->SetPcmButton( bb );
+
+    addLauncher( KICAD_MANAGER_ACTIONS::importAltiumFile, BITMAPS::icon_altium_intlib,
+                 _( "导入ad文件,转换为KiCad库/工程/原理图/PCB文件" ) );
 
     Layout();
 }

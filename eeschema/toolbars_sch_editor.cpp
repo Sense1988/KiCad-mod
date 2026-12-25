@@ -156,6 +156,7 @@ std::optional<TOOLBAR_CONFIGURATION> SCH_EDIT_TOOLBAR_SETTINGS::DefaultToolbarCo
         config.AppendAction( ACTIONS::save );
 
         config.AppendSeparator()
+              .AppendAction( SCH_ACTIONS::exportAltiumSchDoc )
               .AppendAction( SCH_ACTIONS::schematicSetup );
 
         config.AppendSeparator()

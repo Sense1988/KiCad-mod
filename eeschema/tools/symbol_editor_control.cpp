@@ -670,6 +670,10 @@ int SYMBOL_EDITOR_CONTROL::ToggleProperties( const TOOL_EVENT& aEvent )
 
 int SYMBOL_EDITOR_CONTROL::ShowElectricalTypes( const TOOL_EVENT& aEvent )
 {
+    // Custom build: pin electrical types stay hidden in the Symbol Editor.
+    if( m_frame->IsType( FRAME_SCH_SYMBOL_EDITOR ) )
+        return 0;
+
     SCH_RENDER_SETTINGS* renderSettings = m_frame->GetRenderSettings();
     renderSettings->m_ShowPinsElectricalType = !renderSettings->m_ShowPinsElectricalType;
 

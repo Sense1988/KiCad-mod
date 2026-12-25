@@ -90,18 +90,19 @@ std::optional<TOOLBAR_CONFIGURATION> FOOTPRINT_EDIT_TOOLBAR_SETTINGS::DefaultToo
               .AppendAction( ACTIONS::showLibraryTree )
               .AppendAction( PCB_ACTIONS::showLayersManager )
               .AppendAction( ACTIONS::showProperties );
-        break;
-
-    case TOOLBAR_LOC::RIGHT:
-        config.AppendGroup( TOOLBAR_GROUP_CONFIG( _( "Selection modes" ) )
+        // The tools of the right toolbar follow the left ones, so that both columns of
+        // tools make one toolbar below the left toolbar
+        {
+            TOOLBAR_CONFIGURATION rightConfig;
+        rightConfig.AppendGroup( TOOLBAR_GROUP_CONFIG( _( "Selection modes" ) )
               .AddAction( ACTIONS::selectSetRect )
               .AddAction( ACTIONS::selectSetLasso ) );
 
-        config.AppendSeparator()
+        rightConfig.AppendSeparator()
               .AppendAction( PCB_ACTIONS::placePad )
               .AppendAction( PCB_ACTIONS::drawRuleArea );
 
-        config.AppendSeparator()
+        rightConfig.AppendSeparator()
               .AppendAction( PCB_ACTIONS::drawLine )
               .AppendAction( PCB_ACTIONS::drawArc )
               .WithContextMenu(
@@ -130,12 +131,20 @@ std::optional<TOOLBAR_CONFIGURATION> FOOTPRINT_EDIT_TOOLBAR_SETTINGS::DefaultToo
                             .AddAction( PCB_ACTIONS::drawLeader ) )
               .AppendAction( ACTIONS::deleteTool );
 
-        config.AppendSeparator()
+        rightConfig.AppendSeparator()
               .AppendAction( PCB_ACTIONS::placePoint )
               .AppendAction( PCB_ACTIONS::setAnchor )
               .AppendAction( ACTIONS::gridSetOrigin )
               .AppendAction( ACTIONS::measureTool );
+            for( const TOOLBAR_ITEM& item : rightConfig.m_toolbarItems )
+                config.m_toolbarItems.push_back( item );
+        }
+
         break;
+
+    case TOOLBAR_LOC::RIGHT:
+        // Merged into the left toolbar
+        return std::nullopt;
 
     case TOOLBAR_LOC::TOP_MAIN:
         config.AppendAction( PCB_ACTIONS::newFootprint )

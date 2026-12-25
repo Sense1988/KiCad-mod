@@ -276,10 +276,17 @@ bool SCRIPTING::scriptingSetup()
     // Note: this is useful only when another python version is installed
     if( wxDirExists( kipython ) )
     {
-        // clear any PYTHONPATH and PYTHONHOME env var definition: the default
-        // values work fine inside Kicad:
+        // Clear any external PYTHONPATH; the default values work fine inside KiCad.
         wxSetEnv( wxT( "PYTHONPATH" ), wxEmptyString );
-        wxSetEnv( wxT( "PYTHONHOME" ), wxEmptyString );
+
+        // The MSYS2 Python has a build-machine prefix baked into libpython, so the
+        // embedded interpreter would otherwise look for its stdlib under that prefix.
+        // Point PYTHONHOME at the KiCad installation root instead (the directory that
+        // contains bin/ and lib/python3.14/).
+        wxFileName pyHome( Pgm().GetExecutablePath() );
+        pyHome.AppendDir( wxT( ".." ) );
+        pyHome.Normalize( FN_NORMALIZE_FLAGS | wxPATH_NORM_ENV_VARS );
+        wxSetEnv( wxT( "PYTHONHOME" ), pyHome.GetPath() );
 
         // Add our python executable path in first position:
         wxString ppath;

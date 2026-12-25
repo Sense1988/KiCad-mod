@@ -38,7 +38,7 @@ SYMBOL_EDITOR_SETTINGS::SYMBOL_EDITOR_SETTINGS() :
         APP_SETTINGS_BASE( "symbol_editor", libeditSchemaVersion ),
         m_Defaults(),
         m_Repeat(),
-        m_ShowPinElectricalType( true ),
+        m_ShowPinElectricalType( false ),
         m_LibWidth(),
         m_ArcEditMode( ARC_EDIT_MODE::KEEP_CENTER_ADJUST_ANGLE_RADIUS )
 {
@@ -79,7 +79,7 @@ SYMBOL_EDITOR_SETTINGS::SYMBOL_EDITOR_SETTINGS() :
             &m_Repeat.pin_step, 100 ) );
 
     m_params.emplace_back( new PARAM<bool>( "show_pin_electrical_type",
-            &m_ShowPinElectricalType, true ) );
+            &m_ShowPinElectricalType, false ) );
 
     m_params.emplace_back( new PARAM<bool>( "show_pin_alt_icons",
             &m_ShowPinAltIcons, true ) );

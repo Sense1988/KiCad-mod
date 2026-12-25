@@ -301,6 +301,11 @@ SCH_EDIT_FRAME::SCH_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                       .Show( m_show_search ) );
 
     RestoreAuiLayout();
+
+    // A restored layout brings back the old minimum width of the properties pane: let the
+    // pane be narrowed down to its content
+    m_auimgr.GetPane( PropertiesPaneName() ).MinSize( FromDIP( wxSize( 60, 60 ) ) );
+
     FinishAUIInitialization();
 
     wxAuiPaneInfo& hierarchy_pane = m_auimgr.GetPane( SchematicHierarchyPaneName() );
@@ -660,7 +665,9 @@ void SCH_EDIT_FRAME::CaptureHierarchyPaneSize()
     EESCHEMA_SETTINGS* cfg = dynamic_cast<EESCHEMA_SETTINGS*>( Kiface().KifaceSettings() );
     wxAuiPaneInfo&     hierarchy_pane = m_auimgr.GetPane( SchematicHierarchyPaneName() );
 
-    if( cfg && m_hierarchy->IsShownOnScreen() )
+    // Shown, not on screen: the frame may be shown on a tab of the project manager which
+    // is not the selected one
+    if( cfg && m_hierarchy->IsShown() )
     {
         cfg->m_AuiPanels.hierarchy_panel_float_width  = hierarchy_pane.floating_size.x;
         cfg->m_AuiPanels.hierarchy_panel_float_height = hierarchy_pane.floating_size.y;
@@ -1860,7 +1867,7 @@ void SCH_EDIT_FRAME::updateTitle()
         title = _( "[no schematic loaded]" );
     }
 
-    title += wxT( " \u2014 " ) + _( "Schematic Editor" );
+    title += wxT( "-" ) + _( "Schematic Editor" );
 
     SetTitle( title );
 }

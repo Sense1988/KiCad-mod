@@ -88,6 +88,9 @@ install( FILES
 # Functions and data all need to use the #include <import_export.h> and be declared
 # as APIEXPORT
 set( KICOMMON_SRCS
+    # Code shared by all the modules
+    editor_host_hook.cpp
+
     # Fonts
     newstroke_font.cpp
     font/fontconfig.cpp
@@ -456,6 +459,16 @@ if( APPLE )
 endif()
 
 target_compile_definitions( kicommon PRIVATE KICOMMON_DLL=1 )
+
+# Clang's MinGW target ignores __declspec(dllexport) on explicit template
+# instantiation definitions (see settings/parameters.cpp and
+# settings/bom_settings.cpp), so those PARAM_* instantiations stay hidden even
+# though they are compiled into the DLL.  Export exactly those symbols via a
+# .def file; --export-all-symbols cannot be used because it would also export
+# symbols from linked static archives and collide with other DLLs.
+if( WIN32 AND CMAKE_CXX_COMPILER_ID MATCHES "Clang" )
+    target_sources( kicommon PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/kicommon-exports.def )
+endif()
 
 # Feed the desktop application identifiers to the Wayland app_id logic in pgm_base.cpp
 # so the compositor matches windows to the installed desktop files (regular, Flatpak,

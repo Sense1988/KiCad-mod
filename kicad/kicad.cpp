@@ -114,6 +114,9 @@ bool PGM_KICAD::OnPgmInit()
         { wxCMD_LINE_OPTION, "f", "frame", "Frame to load", wxCMD_LINE_VAL_STRING, 0 },
         { wxCMD_LINE_SWITCH, "n", "new", "New instance of KiCad, does not attempt to load previously open files",
           wxCMD_LINE_VAL_NONE, 0 },
+        { wxCMD_LINE_OPTION, nullptr, "editor-host",
+          "Show the editors of a project in an editors window of their own: sch, pcb, ds, lib, lib-sym or lib-fp",
+          wxCMD_LINE_VAL_STRING, 0 },
 #ifndef __WXOSX__
         { wxCMD_LINE_SWITCH, nullptr, "software-rendering", "Use software rendering instead of OpenGL",
           wxCMD_LINE_VAL_NONE, 0 },
@@ -126,6 +129,11 @@ bool PGM_KICAD::OnPgmInit()
     wxCmdLineParser parser( App().argc, App().argv );
     parser.SetDesc( desc );
     parser.Parse( false );
+
+    // The editor host of a project shows its editors window, for the project manager which
+    // lists the projects
+    wxString editorHostType;
+    bool     isEditorHost = parser.Found( "editor-host", &editorHostType );
 
     FRAME_T appType = KICAD_MAIN_FRAME_T;
 
@@ -263,8 +271,15 @@ bool PGM_KICAD::OnPgmInit()
                                                 wxWindow::FromDIP( wxSize( 775, -1 ), NULL ) );
         frame = managerFrame;
 
-        STARTWIZARD startWizard;
-        startWizard.CheckAndRun( frame );
+        if( isEditorHost )
+        {
+            managerFrame->SetEditorHostMode( editorHostType );
+        }
+        else
+        {
+            STARTWIZARD startWizard;
+            startWizard.CheckAndRun( frame );
+        }
     }
     else
     {
@@ -400,16 +415,29 @@ bool PGM_KICAD::OnPgmInit()
                 fn.MakeAbsolute();
 
                 if( appType == KICAD_MAIN_FRAME_T )
+                {
+                    // The other projects listed in the tree pane at the end of the last
+                    // session are listed again; the project loaded below becomes active
+                    if( !isEditorHost )
+                        managerFrame->AddProjectsToTree( settings->m_OpenProjects );
+
                     loaded = managerFrame->LoadProject( fn );
+                }
             }
         }
 
-        if( !loaded && appType == KICAD_MAIN_FRAME_T )
+        if( !loaded && appType == KICAD_MAIN_FRAME_T && !isEditorHost )
             managerFrame->PreloadAllLibraries();
+
+        if( isEditorHost )
+            managerFrame->StartEditorHost();
     }
 
-    frame->Show( true );
-    frame->Raise();
+    if( !isEditorHost )
+    {
+        frame->Show( true );
+        frame->Raise();
+    }
 
 #ifdef KICAD_IPC_API
     m_api_server->SetReadyToReply();

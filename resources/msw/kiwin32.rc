@@ -35,7 +35,9 @@ wxBITMAP_STD_COLOURS    BITMAP "wx/msw/colours.bmp"
 #define MANIFEST_ID CREATEPROCESS_MANIFEST_RESOURCE_ID
 #endif
 
-#if !defined( KICAD_WIN32_DPI_AWARE ) || KICAD_WIN32_DPI_AWARE == 0
+// DPI awareness manifest is enabled by default for all Windows builds
+// (official builds enable KICAD_WIN32_DPI_AWARE; only an explicit =0 disables it).
+#if defined( KICAD_WIN32_DPI_AWARE ) && KICAD_WIN32_DPI_AWARE == 0
 #define MANIFEST_NAME basic.manifest
 #else
 #define MANIFEST_NAME dpi_aware_pmv2.manifest

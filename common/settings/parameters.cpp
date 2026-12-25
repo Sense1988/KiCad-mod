@@ -115,7 +115,7 @@ bool PARAM_WXSTRING_MAP::MatchesFile( const JSON_SETTINGS& aSettings ) const
     return aSettings.ResetsParamsIfMissing() && *m_ptr == m_default;
 }
 
-#if !defined( __MINGW32__ )
+#if !defined( __MINGW32__ ) || defined( __clang__ )
 // Instantiate all required templates here and export
 template class KICOMMON_API PARAM_LAMBDA<bool>;
 template class KICOMMON_API PARAM_LAMBDA<int>;

@@ -450,6 +450,7 @@ public:
     static TOOL_ACTION exportSTEP;
     static TOOL_ACTION exportCmpFile;
     static TOOL_ACTION exportHyperlynx;
+    static TOOL_ACTION exportAltiumPcbDoc;
 
     // Global edit tool
     static TOOL_ACTION editTracksAndVias;

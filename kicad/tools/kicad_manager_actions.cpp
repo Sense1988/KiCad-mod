@@ -141,6 +141,14 @@ TOOL_ACTION KICAD_MANAGER_ACTIONS::editFootprints( TOOL_ACTION_ARGS()
         .Flags( AF_NONE )
         .Parameter( FRAME_FOOTPRINT_EDITOR ) );
 
+TOOL_ACTION KICAD_MANAGER_ACTIONS::editLibraries( TOOL_ACTION_ARGS()
+        .Name( "kicad.Control.editLibraries" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( "符号库/封装库管理器" )
+        .Tooltip( "管理原理图符号库和 PCB 封装库" )
+        .Icon( BITMAPS::icon_libedit_24 )
+        .Flags( AF_NONE ) );
+
 TOOL_ACTION KICAD_MANAGER_ACTIONS::viewGerbers( TOOL_ACTION_ARGS()
         .Name( "kicad.Control.viewGerbers" )
         .Scope( AS_GLOBAL )
@@ -187,6 +195,13 @@ TOOL_ACTION KICAD_MANAGER_ACTIONS::showPluginManager( TOOL_ACTION_ARGS()
         .FriendlyName( _( "Plugin and Content Manager" ) )
         .Tooltip( _( "Run Plugin and Content Manager" ) )
         .Icon( BITMAPS::icon_pcm_24 ) );
+
+TOOL_ACTION KICAD_MANAGER_ACTIONS::importAltiumFile( TOOL_ACTION_ARGS()
+        .Name( "kicad.Control.importAltiumFile" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Altium Designer转换" ) )
+        .Tooltip( _( "导入ad文件,转换为KiCad库/工程/原理图/PCB文件" ) )
+        .Icon( BITMAPS::icon_altium_intlib_24 ) );
 
 TOOL_ACTION KICAD_MANAGER_ACTIONS::openTextEditor( TOOL_ACTION_ARGS()
         .Name( "kicad.Control.openTextEditor" )

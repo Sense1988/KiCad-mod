@@ -25026,6 +25026,29 @@ msgstr "导出符号为 SVG..."
 msgid "Library Editor"
 msgstr "库编辑器"
 
+#: kicad/dialogs/panel_kicad_launcher.cpp
+#: kicad/tools/kicad_manager_actions.cpp
+msgid "Manage schematic symbol libraries and PCB footprint libraries"
+msgstr "管理原理图符号库和PCB封装库"
+
+#: kicad/tools/kicad_manager_actions.cpp
+msgid "Symbol / PCB Footprint Library Manager"
+msgstr "符号/PCB封装库管理器"
+
+#: eeschema/tools/sch_actions.cpp
+msgid "Export schematic to native Altium Designer .SchDoc format"
+msgstr "以 Altium Designer 原生 .SchDoc 格式导出原理图"
+
+#: pcbnew/tools/pcb_actions.cpp
+msgid "Export board to native Altium Designer .PcbDoc format"
+msgstr "以 Altium Designer 原生 .PcbDoc 格式导出电路板"
+
+#: kicad/tools/kicad_manager_control.cpp
+msgid "The drawing sheet being edited has unsaved changes.\n"
+"Save or discard them before opening another one."
+msgstr "正在编辑的图框有尚未保存的修改。\n"
+"请先保存或放弃这些修改, 再打开其他图框。"
+
 #: eeschema/symbol_editor/symbol_edit_frame.cpp:136
 msgid "KiCad Symbol Editor"
 msgstr "KiCad 符号编辑器"

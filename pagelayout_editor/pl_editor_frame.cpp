@@ -581,7 +581,7 @@ void PL_EDITOR_FRAME::UpdateTitleAndInfo()
     else
         title += _( "[no drawing sheet loaded]" );
 
-    title += wxT( " \u2014 " ) + _( "Drawing Sheet Editor" ),
+    title += wxT( "-" ) + _( "Drawing Sheet Editor" ),
 
     SetTitle( title );
 }

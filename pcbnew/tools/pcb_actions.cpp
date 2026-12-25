@@ -1361,6 +1361,13 @@ TOOL_ACTION PCB_ACTIONS::exportHyperlynx( TOOL_ACTION_ARGS()
         .FriendlyName( _( "Hyperlynx..." ) )
         .Icon( BITMAPS::export_step ) );
 
+TOOL_ACTION PCB_ACTIONS::exportAltiumPcbDoc( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.EditorControl.exportAltiumPcbDoc" )
+        .Scope( AS_GLOBAL )
+        .FriendlyName( _( "Altium" ) )
+        .Tooltip( _( "Export board to native Altium Designer .PcbDoc format" ) )
+        .Icon( BITMAPS::icon_altium_intlib_24 ) );
+
 TOOL_ACTION PCB_ACTIONS::collect3DModels( TOOL_ACTION_ARGS()
         .Name( "pcbnew.EditorControl.collect3DModels" )
         .Scope( AS_GLOBAL )

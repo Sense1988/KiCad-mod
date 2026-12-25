@@ -414,6 +414,12 @@ protected:
 
     void DoSetToolTipText( const wxString& aTip ) override;
 
+    ///< Scroll the tools with the mouse wheel when they do not all fit in the toolbar
+    void onMouseWheel( wxMouseEvent& aEvent );
+
+    ///< Replace the contents of the toolbar with those of aConfig, keeping the stored config
+    void doApplyConfiguration( const TOOLBAR_CONFIGURATION& aConfig );
+
 protected:
     // Timer used to determine when the palette should be opened after a group item is pressed
     EDA_BASE_FRAME*         m_parent;
@@ -432,6 +438,15 @@ protected:
 
     std::map<int, std::unique_ptr<ACTION_GROUP>> m_actionGroups;
     std::map<int, std::unique_ptr<ACTION_MENU>>  m_toolMenus;
+
+    ///< The configuration last applied, kept so that the tools can be scrolled
+    std::unique_ptr<TOOLBAR_CONFIGURATION> m_scrollConfig;
+
+    ///< Index of the first tool shown by the wheel scroll of the tools
+    int                                    m_scrollOffset;
+
+    ///< True once scrolling reached the last tool
+    bool                                   m_scrollAtEnd;
 };
 
 /**

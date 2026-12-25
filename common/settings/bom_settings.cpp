@@ -284,7 +284,7 @@ std::vector<BOM_FMT_PRESET> BOM_FMT_PRESET::BuiltInPresets()
 }
 
 
-#if !defined( __MINGW32__ )
+#if !defined( __MINGW32__ ) || defined( __clang__ )
 template class KICOMMON_API PARAM_LIST<BOM_PRESET>;
 template class KICOMMON_API PARAM_LIST<BOM_FMT_PRESET>;
 #endif

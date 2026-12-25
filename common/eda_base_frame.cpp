@@ -43,6 +43,7 @@
 #include <eda_dde.h>
 #include <file_history.h>
 #include <id.h>
+#include <kicommon.h>
 #include <kiface_base.h>
 #include <hotkeys_basic.h>
 #include <panel_hotkeys_editor.h>
@@ -856,7 +857,25 @@ void EDA_BASE_FRAME::RecreateToolbars()
     // Realize() grows each toolbar to fit all its tools, so put docked ones back in their panes to overflow
     // there instead of painting over the status bar
     if( m_auimgr.GetManagedWindow() )
+    {
         m_auimgr.Update();
+
+        // A vertical toolbar stops above the status bar: the tools that do not fit are
+        // reached by scrolling the toolbar
+        const int statusHeight = GetStatusBar() ? GetStatusBar()->GetSize().y : 0;
+        const int toolbarHeight = GetClientSize().y - statusHeight - FromDIP( 4 );
+
+        if( toolbarHeight > FromDIP( 40 ) )
+        {
+            for( ACTION_TOOLBAR* toolbar : { m_tbLeft, m_tbRight } )
+            {
+                if( toolbar && ( toolbar->GetWindowStyle() & wxAUI_TB_VERTICAL ) )
+                    toolbar->SetMaxSize( wxSize( -1, toolbarHeight ) );
+            }
+        }
+
+        m_auimgr.Update();
+    }
 }
 
 
@@ -1038,6 +1057,21 @@ void EDA_BASE_FRAME::OnSize( wxSizeEvent& aEvent )
         ensureWindowIsOnScreen();
     }
 #endif
+
+    if( m_tbLeft || m_tbRight )
+    {
+        const int statusHeight = GetStatusBar() ? GetStatusBar()->GetSize().y : 0;
+        const int toolbarHeight = GetClientSize().y - statusHeight - FromDIP( 4 );
+
+        if( toolbarHeight > FromDIP( 40 ) )
+        {
+            for( ACTION_TOOLBAR* toolbar : { m_tbLeft, m_tbRight } )
+            {
+                if( toolbar && ( toolbar->GetWindowStyle() & wxAUI_TB_VERTICAL ) )
+                    toolbar->SetMaxSize( wxSize( -1, toolbarHeight ) );
+            }
+        }
+    }
 
     aEvent.Skip();
 }
@@ -1393,8 +1427,21 @@ void EDA_BASE_FRAME::FinishAUIInitialization()
 
 void EDA_BASE_FRAME::RestoreAuiLayout()
 {
+    // A restored layout brings back the minimum width of the properties pane saved with it:
+    // let the pane be narrowed down to its content in every editor
+    auto relaxPropertiesPane = [this]()
+    {
+        if( wxAuiPaneInfo& pane = m_auimgr.GetPane( wxS( "PropertiesManager" ) ); pane.IsOk() )
+        {
+            pane.MinSize( FromDIP( wxSize( 60, 60 ) ) );
+        }
+    };
+
     if( !ADVANCED_CFG::GetCfg().m_EnableUseAuiPerspective )
+    {
+        relaxPropertiesPane();
         return;
+    }
 
     bool restored = false;
 
@@ -1428,6 +1475,8 @@ void EDA_BASE_FRAME::RestoreAuiLayout()
         if( panes.Item( i ).IsToolbar() )
             panes.Item( i ).Show( true );
     }
+
+    relaxPropertiesPane();
 }
 
 
@@ -1982,8 +2031,59 @@ void EDA_BASE_FRAME::ChangeUserUnits( EDA_UNITS aUnits )
 }
 
 
+#ifdef __WXMSW__
+// The hook set by the project manager is read by the editors, which are other modules:
+// its storage is in libkicommon, which they all share, see editor_host_hook.cpp
+KICOMMON_API EDA_FRAME_SHOW_HOOK& EdaFrameSharedShowHook();
+#endif
+
+
+EDA_FRAME_SHOW_HOOK& EdaFrameShowHook()
+{
+#ifdef __WXMSW__
+    return EdaFrameSharedShowHook();
+#else
+    // Only Windows shows the editors inside the project manager window
+    static EDA_FRAME_SHOW_HOOK hook;
+
+    return hook;
+#endif
+}
+
+
+bool EDA_BASE_FRAME::Show( bool show )
+{
+    if( show )
+    {
+        m_wasShown = true;
+
+        // A frame shown on a tab of another window is shown there
+        if( EdaFrameShowHook() )
+            EdaFrameShowHook()( this );
+    }
+
+    return wxFrame::Show( show );
+}
+
+
+bool EDA_BASE_FRAME::IsShownOnScreen() const
+{
+    // A frame on a tab of another window which is not the selected one is not on screen,
+    // but its document is loaded as long as its tab exists
+    if( m_hiddenInHost )
+        return true;
+
+    return wxFrame::IsShownOnScreen();
+}
+
+
 void EDA_BASE_FRAME::Raise()
 {
+    // A frame shown on a tab of another window is brought to the front of that window.
+    // A frame which was never shown is left alone: it may still be being built
+    if( m_wasShown && EdaFrameShowHook() )
+        EdaFrameShowHook()( this );
+
     if( !KIPLATFORM::UI::ActivateWithoutPresenting( this ) )
         wxFrame::Raise();
 }

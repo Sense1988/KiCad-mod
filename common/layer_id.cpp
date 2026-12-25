@@ -37,32 +37,32 @@ wxString LayerName( int aLayer )
     case UNDEFINED_LAYER:                 return _( "undefined" );
 
     // Copper
-    case PCB_LAYER_ID::F_Cu:              return wxT( "F.Cu" );
-    case PCB_LAYER_ID::B_Cu:              return wxT( "B.Cu" );
+    case PCB_LAYER_ID::F_Cu:              return wxT( "Top Layer" );
+    case PCB_LAYER_ID::B_Cu:              return wxT( "Bottom Layer" );
 
     // Technicals
-    case PCB_LAYER_ID::B_Adhes:           return wxT( "B.Adhesive" );
-    case PCB_LAYER_ID::F_Adhes:           return wxT( "F.Adhesive" );
-    case PCB_LAYER_ID::B_Paste:           return wxT( "B.Paste" );
-    case PCB_LAYER_ID::F_Paste:           return wxT( "F.Paste" );
-    case PCB_LAYER_ID::B_SilkS:           return wxT( "B.Silkscreen" );
-    case PCB_LAYER_ID::F_SilkS:           return wxT( "F.Silkscreen" );
-    case PCB_LAYER_ID::B_Mask:            return wxT( "B.Mask" );
-    case PCB_LAYER_ID::F_Mask:            return wxT( "F.Mask" );
+    case PCB_LAYER_ID::B_Adhes:           return wxT( "Bottom Adhesive" );
+    case PCB_LAYER_ID::F_Adhes:           return wxT( "Top Adhesive" );
+    case PCB_LAYER_ID::B_Paste:           return wxT( "Bottom Paste" );
+    case PCB_LAYER_ID::F_Paste:           return wxT( "Top Paste" );
+    case PCB_LAYER_ID::B_SilkS:           return wxT( "Bottom Overlay" );
+    case PCB_LAYER_ID::F_SilkS:           return wxT( "Top Overlay" );
+    case PCB_LAYER_ID::B_Mask:            return wxT( "Bottom Solder" );
+    case PCB_LAYER_ID::F_Mask:            return wxT( "Top Solder" );
 
     // Users
-    case PCB_LAYER_ID::Dwgs_User:         return wxT( "User.Drawings" );
-    case PCB_LAYER_ID::Cmts_User:         return wxT( "User.Comments" );
-    case PCB_LAYER_ID::Eco1_User:         return wxT( "User.Eco1" );
-    case PCB_LAYER_ID::Eco2_User:         return wxT( "User.Eco2" );
-    case PCB_LAYER_ID::Edge_Cuts:         return wxT( "Edge.Cuts" );
-    case PCB_LAYER_ID::Margin:            return wxT( "Margin" );
+    case PCB_LAYER_ID::Dwgs_User:         return wxT( "Mechanical 2" );
+    case PCB_LAYER_ID::Cmts_User:         return wxT( "Mechanical 3" );
+    case PCB_LAYER_ID::Eco1_User:         return wxT( "Mechanical 4" );
+    case PCB_LAYER_ID::Eco2_User:         return wxT( "Mechanical 5" );
+    case PCB_LAYER_ID::Edge_Cuts:         return wxT( "Keep-Out Layer" );
+    case PCB_LAYER_ID::Margin:            return wxT( "Mechanical 1" );
 
     // Footprint
-    case PCB_LAYER_ID::F_CrtYd:           return wxT( "F.Courtyard" );
-    case PCB_LAYER_ID::B_CrtYd:           return wxT( "B.Courtyard" );
-    case PCB_LAYER_ID::F_Fab:             return wxT( "F.Fab" );
-    case PCB_LAYER_ID::B_Fab:             return wxT( "B.Fab" );
+    case PCB_LAYER_ID::F_CrtYd:           return wxT( "Mechanical 6" );
+    case PCB_LAYER_ID::B_CrtYd:           return wxT( "Mechanical 7" );
+    case PCB_LAYER_ID::F_Fab:             return wxT( "Mechanical 8" );
+    case PCB_LAYER_ID::B_Fab:             return wxT( "Mechanical 9" );
 
     // Rescue
     case PCB_LAYER_ID::Rescue:            return _( "Rescue" );
@@ -161,11 +161,21 @@ wxString LayerName( int aLayer )
     case LAYER_VIA_NETNAMES:            return _( "Via net names" );
 
     default:
-        // Catch the general board layers that have numerically increasing names
+        // Altium Designer naming for the numerically increasing board layers.
+        // Odd IDs starting at User_1 map to Mechanical 10..54.
         if( aLayer > 0 && aLayer < PCB_LAYER_ID_COUNT && aLayer & 1 )
-            return wxString::Format( wxT( "User.%d" ), ( aLayer - PCB_LAYER_ID::User_1 ) / 2 + 1 );
+        {
+            int idx = ( aLayer - PCB_LAYER_ID::User_1 ) / 2 + 10;
+            return wxString::Format( wxT( "Mechanical %d" ), idx );
+        }
 
-        return wxString::Format( wxT( "In%d.Cu" ), ( aLayer - PCB_LAYER_ID::In1_Cu ) / 2 + 1 );
+        // Even IDs map to inner copper: Mid-Layer1..30, then Internal Plane1..16.
+        int inner = ( aLayer - PCB_LAYER_ID::In1_Cu ) / 2 + 1;
+
+        if( inner <= 30 )
+            return wxString::Format( wxT( "Mid-Layer%d" ), inner );
+
+        return wxString::Format( wxT( "Internal Plane%d" ), inner - 30 );
     }
 }
 

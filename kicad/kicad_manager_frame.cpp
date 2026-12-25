@@ -38,6 +38,8 @@
 #include <dialogs/panel_kicad_launcher.h>
 #include <dialogs/panel_jobset.h>
 #include <dialogs/dialog_edit_cfg.h>
+#include <editor_host.h>
+#include <editor_host_ipc.h>
 #include <local_history.h>
 #include <widgets/wx_progress_reporters.h>
 #include <wx/msgdlg.h>
@@ -53,6 +55,8 @@
 #include <kiplatform/policy.h>
 #include <build_version.h>
 #include <kiway.h>
+#include <kiway_player.h>
+#include <editors_window.h>
 #include <kiway_mail.h>
 #include <launch_ext.h>
 #include <lockfile.h>
@@ -79,6 +83,7 @@
 #include <wx/dnd.h>
 #include <wx/process.h>
 #include <wx/snglinst.h>
+#include <wx/stdpaths.h>
 #include <algorithm>
 #include <atomic>
 #include <update_manager.h>
@@ -152,6 +157,10 @@ KICAD_MANAGER_FRAME::KICAD_MANAGER_FRAME( wxWindow* parent, const wxString& titl
         m_historyPane( nullptr ),
         m_launcher( nullptr ),
         m_lastToolbarIconSize( 0 ),
+        m_editorsFrame( nullptr ),
+        m_libraryFrame( nullptr ),
+        m_editorHostMode( false ),
+        m_libraryHostPid( 0 ),
         m_pcmButton( nullptr ),
         m_pcmUpdateCount( 0 )
 {
@@ -211,7 +220,6 @@ KICAD_MANAGER_FRAME::KICAD_MANAGER_FRAME( wxWindow* parent, const wxString& titl
     }
 
     SetIcons( icon_bundle );
-
     // Load the settings
     LoadSettings( config() );
 
@@ -270,6 +278,13 @@ KICAD_MANAGER_FRAME::KICAD_MANAGER_FRAME( wxWindow* parent, const wxString& titl
 
     m_auimgr.Update();
 
+    // Wherever an editor is shown or raised, it is shown on the tabs of an editors window of
+    // its own: the editors of the project in one, the library editors in another
+    EdaFrameShowHook() = [this]( EDA_BASE_FRAME* aFrame )
+                         {
+                             ShowEditorInHost( dynamic_cast<KIWAY_PLAYER*>( aFrame ) );
+                         };
+
     // Now the actual m_projectTreePane size is set, give it a reasonable min width
     m_auimgr.GetPane( m_projectTreePane ).MinSize( defaultLeftWinWidth, FromDIP( 80 ) );
 
@@ -308,6 +323,26 @@ KICAD_MANAGER_FRAME::KICAD_MANAGER_FRAME( wxWindow* parent, const wxString& titl
 
 KICAD_MANAGER_FRAME::~KICAD_MANAGER_FRAME()
 {
+    // The editors are no longer shown in the editors windows
+    EdaFrameShowHook() = nullptr;
+
+    // The editors windows of other projects go with the project manager of all of them
+    if( !m_editorHostMode )
+    {
+        for( const EDITOR_HOST_PROCESS& host : m_editorHosts )
+            CloseEditorsWindow( host.pid );
+
+        if( m_libraryHostPid > 0 )
+            CloseEditorsWindow( m_libraryHostPid );
+    }
+
+    // The editors windows go with the project manager; their editors are closed by now
+    delete m_editorsFrame;
+    m_editorsFrame = nullptr;
+
+    delete m_libraryFrame;
+    m_libraryFrame = nullptr;
+
     Unbind( wxEVT_CHAR, &TOOL_DISPATCHER::DispatchWxEvent, m_toolDispatcher );
     Unbind( wxEVT_CHAR_HOOK, &TOOL_DISPATCHER::DispatchWxEvent, m_toolDispatcher );
 
@@ -686,7 +721,9 @@ void KICAD_MANAGER_FRAME::DoWithAcceptedFiles()
 bool KICAD_MANAGER_FRAME::canCloseWindow( wxCloseEvent& aEvent )
 {
     KICAD_SETTINGS* settings = kicadSettings();
-    settings->m_OpenProjects = GetSettingsManager()->GetOpenProjects();
+
+    if( !m_editorHostMode )
+        settings->m_OpenProjects = GetRestorableTreeProjects();
 
     for( size_t i = 0; i < m_notebook->GetPageCount(); i++ )
     {
@@ -910,6 +947,578 @@ void KICAD_MANAGER_FRAME::OpenJobsFile( const wxFileName& aFileName, bool aCreat
 }
 
 
+void KICAD_MANAGER_FRAME::CloseActiveProject()
+{
+    if( !m_active_project )
+        return;
+
+    // CloseProject() unloads the project, so remember which one is active
+    wxString activeProject = GetProjectFileName();
+
+    if( !CloseProject( true ) )
+        return;
+
+    RemoveProjectFromTree( activeProject );
+
+    // Another project may still be listed in the tree pane: continue with the most recently
+    // opened one of them
+    for( auto it = m_treeProjects.rbegin(); it != m_treeProjects.rend(); ++it )
+    {
+        if( wxFileName::FileExists( *it ) )
+        {
+            LoadProject( wxFileName( *it ) );
+            break;
+        }
+    }
+}
+
+
+bool KICAD_MANAGER_FRAME::SameProjectFile( const wxString& aLeft, const wxString& aRight )
+{
+    if( aLeft.empty() || aRight.empty() )
+        return false;
+
+    auto samePath = []( const wxString& a, const wxString& b )
+    {
+#ifdef __WINDOWS__
+        return a.CmpNoCase( b ) == 0;
+#else
+        return a == b;
+#endif
+    };
+
+    if( samePath( aLeft, aRight ) )
+        return true;
+
+    wxFileName left( aLeft );
+    wxFileName right( aRight );
+
+    // A legacy project and its converted current format file are the same project
+    if( ( left.GetExt() == FILEEXT::LegacyProjectFileExtension
+          || left.GetExt() == FILEEXT::ProjectFileExtension )
+            && ( right.GetExt() == FILEEXT::LegacyProjectFileExtension
+                 || right.GetExt() == FILEEXT::ProjectFileExtension )
+            && samePath( left.GetPath(), right.GetPath() )
+            && samePath( left.GetName(), right.GetName() ) )
+    {
+        return true;
+    }
+
+    return false;
+}
+
+
+void KICAD_MANAGER_FRAME::addTreeProject( const wxString& aProjectFileName )
+{
+    if( aProjectFileName.empty() )
+        return;
+
+    for( const wxString& project : m_treeProjects )
+    {
+        if( SameProjectFile( project, aProjectFileName ) )
+            return;
+    }
+
+    m_treeProjects.push_back( aProjectFileName );
+}
+
+
+void KICAD_MANAGER_FRAME::pruneTreeProjects()
+{
+    wxString activeProject = m_active_project ? GetProjectFileName() : wxString();
+
+    m_treeProjects.erase( std::remove_if( m_treeProjects.begin(), m_treeProjects.end(),
+                          [&]( const wxString& project )
+                          {
+                              // The file of the active project may not have been written to
+                              // disk yet (legacy project conversion)
+                              return !SameProjectFile( project, activeProject )
+                                     && !wxFileName::FileExists( project );
+                          } ),
+                          m_treeProjects.end() );
+}
+
+
+std::vector<wxString> KICAD_MANAGER_FRAME::GetRestorableTreeProjects() const
+{
+    std::vector<wxString> ret;
+    wxString              activeProject = m_active_project ? GetProjectFileName() : wxString();
+
+    // The active project comes first: it is the one opened at the next start
+    for( const wxString& project : m_treeProjects )
+    {
+        if( SameProjectFile( project, activeProject ) )
+            ret.push_back( project );
+    }
+
+    for( const wxString& project : m_treeProjects )
+    {
+        if( !SameProjectFile( project, activeProject ) )
+            ret.push_back( project );
+    }
+
+    return ret;
+}
+
+
+void KICAD_MANAGER_FRAME::AddProjectsToTree( const std::vector<wxString>& aProjectFileNames )
+{
+    for( const wxString& project : aProjectFileNames )
+    {
+        wxFileName fn( project );
+
+        if( fn.FileExists() && (   fn.GetExt() == FILEEXT::ProjectFileExtension
+                                || fn.GetExt() == FILEEXT::LegacyProjectFileExtension ) )
+        {
+            addTreeProject( fn.GetFullPath() );
+        }
+    }
+}
+
+
+void KICAD_MANAGER_FRAME::RemoveProjectFromTree( const wxString& aProjectFileName )
+{
+    // The active project stays listed: it is the root the active project files hang from
+    if( m_active_project && SameProjectFile( aProjectFileName, GetProjectFileName() ) )
+        return;
+
+    m_treeProjects.erase( std::remove_if( m_treeProjects.begin(), m_treeProjects.end(),
+                          [&]( const wxString& project )
+                          {
+                              return SameProjectFile( project, aProjectFileName );
+                          } ),
+                          m_treeProjects.end() );
+}
+
+
+bool KICAD_MANAGER_FRAME::ActivateSelectedProject()
+{
+    wxString selected = m_projectTreePane->GetSelectedProject();
+
+    // Nothing selected in the tree pane, or the selection is in the active project
+    if( selected.empty() || ( m_active_project && SameProjectFile( selected, GetProjectFileName() ) ) )
+        return true;
+
+    // A listed project whose file is gone cannot be activated
+    if( !wxFileName::FileExists( selected ) )
+        return true;
+
+    return LoadProject( wxFileName( selected ) );
+}
+
+
+wxString KICAD_MANAGER_FRAME::GetSelectedProjectFile()
+{
+    wxString selected = m_projectTreePane->GetSelectedProject();
+
+    if( !selected.empty() && wxFileName::FileExists( selected ) )
+        return selected;
+
+    if( m_active_project )
+        return GetProjectFileName();
+
+    return wxString();
+}
+
+
+wxString KICAD_MANAGER_FRAME::GetSelectedProjectPath()
+{
+    wxString selected = m_projectTreePane->GetSelectedProject();
+
+    if( !selected.empty() && wxFileName( selected ).DirExists() )
+        return wxFileName( selected ).GetPathWithSep();
+
+    return Prj().GetProjectPath();
+}
+
+
+bool KICAD_MANAGER_FRAME::ShowEditorInHost( KIWAY_PLAYER* aEditor )
+{
+    if( !aEditor || !EDITOR_HOST::CanHostEditors() )
+        return false;
+
+    // Tabs of editors which are gone are removed right away: an editor of the same kind may
+    // be shown before their removal is due, and an editors window goes away with its last
+    // editor
+    if( m_editorsFrame )
+        m_editorsFrame->GetEditorHost()->PurgeGoneEditors();
+
+    if( m_libraryFrame )
+        m_libraryFrame->GetEditorHost()->PurgeGoneEditors();
+
+    EDITORS_WINDOW* frame = nullptr;
+
+    switch( aEditor->GetFrameType() )
+    {
+    case FRAME_SCH:
+    case FRAME_PCB_EDITOR:
+    case FRAME_PL_EDITOR:
+        // The editors of the project are shown on the tabs of a window of their own: every
+        // project has its editors window
+        if( !m_editorsFrame )
+        {
+            wxString projectName = wxFileName( GetProjectFileName() ).GetName();
+
+            if( projectName.IsEmpty() )
+                projectName = wxS( "KiCad" );
+
+            m_editorsFrame = new EDITORS_WINDOW( projectName + wxS( "-" ) + _( "Editors" )
+                                                 + wxS( "-KiCad " ) + GetMajorMinorVersion() );
+
+            // Shown before its editors, which go on top of it
+            m_editorsFrame->Show( true );
+
+            m_editorsFrame->SetShowEditorHandler( [this]( FRAME_T aType )
+                                                  {
+                                                      RunEditorAction( aType );
+                                                  } );
+
+            // The window goes away with its last editor
+            m_editorsFrame->GetEditorHost()->SetEmptyHandler(
+                    [this]()
+                    {
+                        EDITORS_WINDOW* gone = m_editorsFrame;
+                        m_editorsFrame = nullptr;
+                        gone->Destroy();
+
+                        if( m_editorHostMode )
+                            CallAfter( [this]() { Close( false ); } );
+                    } );
+        }
+
+        frame = m_editorsFrame;
+        break;
+
+    case FRAME_SCH_SYMBOL_EDITOR:
+    case FRAME_FOOTPRINT_EDITOR:
+        // The library editors edit libraries shared by every project: they have a window
+        // of their own, created on demand
+        if( !m_libraryFrame )
+        {
+            m_libraryFrame = new EDITORS_WINDOW( _( "Library Editor" ) + wxS( "-KiCad " )
+                                                 + GetMajorMinorVersion() );
+
+            m_libraryFrame->Show( true );
+
+            m_libraryFrame->SetShowEditorHandler( [this]( FRAME_T aType )
+                                                  {
+                                                      ShowLibraryEditors();
+
+                                                      if( m_libraryFrame && aType == FRAME_FOOTPRINT_EDITOR )
+                                                      {
+                                                          if( KIWAY_PLAYER* editor =
+                                                                      Kiway().Player( FRAME_FOOTPRINT_EDITOR, false ) )
+                                                          {
+                                                              m_libraryFrame->GetEditorHost()->ActivateEditor( editor );
+                                                          }
+                                                      }
+                                                  } );
+
+            m_libraryFrame->GetEditorHost()->SetEmptyHandler(
+                    [this]()
+                    {
+                        EDITORS_WINDOW* gone = m_libraryFrame;
+                        m_libraryFrame = nullptr;
+                        gone->Destroy();
+
+                        if( m_editorHostMode )
+                            CallAfter( [this]() { Close( false ); } );
+                    } );
+        }
+
+        frame = m_libraryFrame;
+        break;
+
+    default:
+        // A window of its own
+        return false;
+    }
+
+    // False if the editor cannot be shown on a tab: it is a window of its own then
+    if( !frame->GetEditorHost()->ShowEditor( aEditor ) )
+        return false;
+
+    // The editor may have been raised from behind the window it is shown in
+    frame->Raise();
+    frame->GetEditorHost()->FocusActiveEditor();
+
+    return true;
+}
+
+
+void KICAD_MANAGER_FRAME::RunEditorAction( FRAME_T aType )
+{
+    TOOL_MANAGER* toolMgr = GetToolManager();
+
+    if( !toolMgr )
+        return;
+
+    switch( aType )
+    {
+    case FRAME_SCH:
+        toolMgr->RunAction( KICAD_MANAGER_ACTIONS::editSchematic );
+        break;
+
+    case FRAME_PCB_EDITOR:
+        toolMgr->RunAction( KICAD_MANAGER_ACTIONS::editPCB );
+        break;
+
+    case FRAME_PL_EDITOR:
+        toolMgr->RunAction( KICAD_MANAGER_ACTIONS::editDrawingSheet );
+        break;
+
+    default:
+        break;
+    }
+}
+
+
+void KICAD_MANAGER_FRAME::StartEditorHost()
+{
+    const wxString type = m_editorHostType;
+
+    CallAfter( [this, type]()
+               {
+                   if( type.StartsWith( wxS( "lib" ) ) )
+                   {
+                       ShowLibraryEditors();
+
+                       if( type == wxS( "lib-fp" ) && m_libraryFrame )
+                       {
+                           if( KIWAY_PLAYER* editor = Kiway().Player( FRAME_FOOTPRINT_EDITOR, false ) )
+                               m_libraryFrame->GetEditorHost()->ActivateEditor( editor );
+                       }
+
+                       return;
+                   }
+
+                   FRAME_T frameType = FRAME_T_COUNT;
+
+                   if( type == wxS( "sch" ) )
+                       frameType = FRAME_SCH;
+                   else if( type == wxS( "pcb" ) )
+                       frameType = FRAME_PCB_EDITOR;
+                   else if( type == wxS( "ds" ) )
+                       frameType = FRAME_PL_EDITOR;
+
+                   if( frameType != FRAME_T_COUNT )
+                       RunEditorAction( frameType );
+               } );
+}
+
+
+#ifdef __WXMSW__
+namespace
+{
+struct EDITORS_WINDOW_SEARCH
+{
+    DWORD pid;
+    HWND  window;
+};
+
+
+BOOL CALLBACK findEditorsWindow( HWND aHandle, LPARAM aParam )
+{
+    EDITORS_WINDOW_SEARCH* search = reinterpret_cast<EDITORS_WINDOW_SEARCH*>( aParam );
+    DWORD                  pid = 0;
+
+    ::GetWindowThreadProcessId( aHandle, &pid );
+
+    if( pid != search->pid || !::IsWindowVisible( aHandle ) )
+        return TRUE;
+
+    wchar_t className[64];
+
+    if( ::GetClassNameW( aHandle, className, 64 ) == 0
+        || wcscmp( className, L"wxWindowNR" ) != 0 )
+    {
+        return TRUE;
+    }
+
+    // The editor host has its manager window hidden: its editors window is its visible,
+    // unowned window
+    if( ::GetWindow( aHandle, GW_OWNER ) == nullptr )
+    {
+        search->window = aHandle;
+        return FALSE;
+    }
+
+    return TRUE;
+}
+
+
+HWND getEditorsWindowOfProcess( DWORD aPid )
+{
+    EDITORS_WINDOW_SEARCH search{ aPid, nullptr };
+    ::EnumWindows( findEditorsWindow, reinterpret_cast<LPARAM>( &search ) );
+    return search.window;
+}
+} // namespace
+#endif
+
+
+void KICAD_MANAGER_FRAME::cleanEditorHostProcesses()
+{
+    m_editorHosts.erase( std::remove_if( m_editorHosts.begin(), m_editorHosts.end(),
+                                         []( const EDITOR_HOST_PROCESS& aHost )
+                                         {
+                                             return aHost.pid <= 0
+                                                    || !wxProcess::Exists( static_cast<int>( aHost.pid ) );
+                                         } ),
+                         m_editorHosts.end() );
+
+    if( m_libraryHostPid > 0 && !wxProcess::Exists( static_cast<int>( m_libraryHostPid ) ) )
+        m_libraryHostPid = 0;
+}
+
+
+long KICAD_MANAGER_FRAME::FindEditorHostProcess( const wxString& aProjectFile )
+{
+    for( const EDITOR_HOST_PROCESS& host : m_editorHosts )
+    {
+        if( SameProjectFile( host.project, aProjectFile ) )
+            return host.pid;
+    }
+
+    return 0;
+}
+
+
+void KICAD_MANAGER_FRAME::RaiseEditorsWindow( long aPid, FRAME_T aType )
+{
+#ifdef __WXMSW__
+    HWND window = getEditorsWindowOfProcess( static_cast<DWORD>( aPid ) );
+
+    if( !window )
+        return;
+
+    // Zero only brings the window to the front
+    WPARAM wParam = aType == FRAME_T_COUNT ? 0 : static_cast<WPARAM>( aType ) + 1;
+
+    ::PostMessageW( window, EditorsWindowShowEditorMessage(), wParam, 0 );
+    ::SetForegroundWindow( window );
+#else
+    (void) aPid;
+    (void) aType;
+#endif
+}
+
+
+void KICAD_MANAGER_FRAME::CloseEditorsWindow( long aPid )
+{
+#ifdef __WXMSW__
+    if( HWND window = getEditorsWindowOfProcess( static_cast<DWORD>( aPid ) ) )
+        ::PostMessageW( window, WM_CLOSE, 0, 0 );
+#else
+    (void) aPid;
+#endif
+}
+
+
+bool KICAD_MANAGER_FRAME::OpenEditorsWindow( const wxString& aProjectFile, const wxString& aType )
+{
+#ifndef __WXMSW__
+    return false;
+#else
+    const bool library = aType.StartsWith( wxS( "lib" ) );
+
+    FRAME_T requested = FRAME_T_COUNT;
+
+    if( aType == wxS( "sch" ) )
+        requested = FRAME_SCH;
+    else if( aType == wxS( "pcb" ) )
+        requested = FRAME_PCB_EDITOR;
+    else if( aType == wxS( "ds" ) )
+        requested = FRAME_PL_EDITOR;
+    else if( aType == wxS( "lib-sym" ) )
+        requested = FRAME_SCH_SYMBOL_EDITOR;
+    else if( aType == wxS( "lib-fp" ) )
+        requested = FRAME_FOOTPRINT_EDITOR;
+
+    wxString projectPath = aProjectFile;
+
+    if( !projectPath.IsEmpty() )
+    {
+        wxFileName project( projectPath );
+
+        if( !project.IsAbsolute() )
+            project.MakeAbsolute();
+
+        projectPath = project.GetFullPath();
+    }
+
+    cleanEditorHostProcesses();
+
+    long pid = library ? m_libraryHostPid : FindEditorHostProcess( projectPath );
+
+    if( pid > 0 && wxProcess::Exists( static_cast<int>( pid ) ) )
+    {
+        RaiseEditorsWindow( pid, requested );
+        return true;
+    }
+
+    if( projectPath.IsEmpty() )
+        return false;
+
+    wxString executable = wxStandardPaths::Get().GetExecutablePath();
+
+    if( executable.IsEmpty() )
+        return false;
+
+    // Held in variables: the pointers taken of them must outlive the call
+    wxString option = wxS( "--editor-host" );
+    wxString typeArg = aType;
+
+    std::vector<const wchar_t*> args;
+
+    args.emplace_back( executable.wc_str() );
+    args.emplace_back( option.wc_str() );
+    args.emplace_back( typeArg.wc_str() );
+    args.emplace_back( projectPath.wc_str() );
+    args.emplace_back( nullptr );
+
+    long newPid = wxExecute( const_cast<wchar_t**>( args.data() ), wxEXEC_ASYNC );
+
+    if( newPid <= 0 )
+        return false;
+
+    if( library )
+        m_libraryHostPid = newPid;
+    else
+        m_editorHosts.push_back( EDITOR_HOST_PROCESS{ projectPath, newPid } );
+
+    return true;
+#endif
+}
+
+
+void KICAD_MANAGER_FRAME::ShowLibraryEditors()
+{
+    // Both editors are shown on the tabs of the same window, the symbol editor last: its
+    // tab is the selected one
+    for( FRAME_T type : { FRAME_FOOTPRINT_EDITOR, FRAME_SCH_SYMBOL_EDITOR } )
+    {
+        try
+        {
+            if( KIWAY_PLAYER* editor = Kiway().Player( type, true ) )
+                editor->Show( true );
+        }
+        catch( const IO_ERROR& err )
+        {
+            wxLogError( _( "Application failed to load:\n" ) + err.What() );
+        }
+    }
+
+    if( m_libraryFrame )
+    {
+        m_libraryFrame->Raise();
+
+        // The editor of the selected tab takes the keyboard focus
+        m_libraryFrame->GetEditorHost()->FocusActiveEditor();
+    }
+}
+
+
 bool KICAD_MANAGER_FRAME::LoadProject( const wxFileName& aProjectFileName )
 {
     // The project file should be valid by the time we get here or something has gone wrong.
@@ -917,6 +1526,8 @@ bool KICAD_MANAGER_FRAME::LoadProject( const wxFileName& aProjectFileName )
         return false;
 
     wxString fullPath = aProjectFileName.GetFullPath();
+
+    pruneTreeProjects();
 
     // Check if a lock file already exists BEFORE we try to acquire it. We only want to warn
     // the user if the lock file pre-existed, not if we're about to create it ourselves.
@@ -938,9 +1549,10 @@ bool KICAD_MANAGER_FRAME::LoadProject( const wxFileName& aProjectFileName )
 
         if( !lockFile.Valid() )
         {
-            // If we appear to be the one who locked it and no other KiCad instance is running,
-            // KiCad crashed or was interrupted and the lock is stale.
-            if( lockFile.IsLockedByMe() && !Pgm().SingleInstance()->IsAnotherRunning() )
+            // If we appear to be the one who locked it, the lock is ours: either KiCad was
+            // interrupted and the lock is stale, or the project is open in another window of
+            // this user, such as the editors window of the project
+            if( lockFile.IsLockedByMe() )
             {
                 overrideLock = true;
             }
@@ -974,6 +1586,10 @@ bool KICAD_MANAGER_FRAME::LoadProject( const wxFileName& aProjectFileName )
     // from here on out.
 
     Pgm().GetSettingsManager().LoadProject( fullPath, true, overrideLock );
+
+    // The project tree pane lists every project opened in this session: the project just
+    // loaded becomes its active (bold) root, the previously active project stays listed.
+    addTreeProject( GetProjectFileName() );
 
     // Propagate lock override decision to the loaded project
     if( lockOverrideGranted )
@@ -1013,10 +1629,14 @@ bool KICAD_MANAGER_FRAME::LoadProject( const wxFileName& aProjectFileName )
         }
     }
 
-    // Save history & window state to disk now.  Don't wait around for a crash.
-    KICAD_SETTINGS* settings = kicadSettings();
-    SaveSettings( settings );
-    settings->SaveToFile( Pgm().GetSettingsManager().GetPathForSettingsFile( settings ) );
+    // Save history & window state to disk now.  Don't wait around for a crash.  The instance
+    // showing the editors of a project leaves the settings of the project manager alone.
+    if( !m_editorHostMode )
+    {
+        KICAD_SETTINGS* settings = kicadSettings();
+        SaveSettings( settings );
+        settings->SaveToFile( Pgm().GetSettingsManager().GetPathForSettingsFile( settings ) );
+    }
 
     m_projectTreePane->ReCreateTreePrj();
     m_historyPane->RefreshHistory( Prj().GetProjectPath() );
@@ -1042,14 +1662,18 @@ bool KICAD_MANAGER_FRAME::LoadProject( const wxFileName& aProjectFileName )
 
     PrintPrjInfo();
 
-    KIPLATFORM::APP::RegisterApplicationRestart( aProjectFileName.GetFullPath() );
-    m_openSavedWindows = true;
+    if( !m_editorHostMode )
+        KIPLATFORM::APP::RegisterApplicationRestart( aProjectFileName.GetFullPath() );
+
+    m_openSavedWindows = !m_editorHostMode;
 
     KIPLATFORM::ENV::AddToRecentDocs( aProjectFileName.GetFullPath() );
 
     // Now that we have a new project, trigger a library preload, which will load in any
     // project-specific symbol and footprint libraries into the manager
-    PreloadAllLibraries();
+    if( !m_editorHostMode )
+        PreloadAllLibraries();
+
     return true;
 }
 
@@ -1154,9 +1778,12 @@ void KICAD_MANAGER_FRAME::CreateNewProject( const wxFileName& aProjectFileName, 
     }
 
     // Save history & window state to disk now.  Don't wait around for a crash.
-    KICAD_SETTINGS* settings = kicadSettings();
-    SaveSettings( settings );
-    settings->SaveToFile( Pgm().GetSettingsManager().GetPathForSettingsFile( settings ) );
+    if( !m_editorHostMode )
+    {
+        KICAD_SETTINGS* settings = kicadSettings();
+        SaveSettings( settings );
+        settings->SaveToFile( Pgm().GetSettingsManager().GetPathForSettingsFile( settings ) );
+    }
 
     m_openSavedWindows = true;
 }
@@ -1330,6 +1957,10 @@ void KICAD_MANAGER_FRAME::LoadSettings( APP_SETTINGS_BASE* aCfg )
 
 void KICAD_MANAGER_FRAME::SaveSettings( APP_SETTINGS_BASE* aCfg )
 {
+    // The instance showing the editors of a project has no window of its own to remember
+    if( m_editorHostMode )
+        return;
+
     EDA_BASE_FRAME::SaveSettings( aCfg );
 
     KICAD_SETTINGS* settings = dynamic_cast<KICAD_SETTINGS*>( aCfg );
@@ -1339,8 +1970,8 @@ void KICAD_MANAGER_FRAME::SaveSettings( APP_SETTINGS_BASE* aCfg )
     settings->m_LeftWinWidth = m_projectTreePane->GetSize().x;
     settings->m_ShowHistoryPanel = m_historyPane && m_auimgr.GetPane( m_historyPane ).IsShown();
 
-    if( !m_isClosing )
-        settings->m_OpenProjects = GetSettingsManager()->GetOpenProjects();
+    if( !m_editorHostMode && !m_isClosing )
+        settings->m_OpenProjects = GetRestorableTreeProjects();
 }
 
 

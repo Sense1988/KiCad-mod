@@ -25,11 +25,16 @@
 #ifndef KICAD_H
 #define KICAD_H
 
+#include <vector>
+
+#include <vector>
+
 #include <kiway_player.h>
 
 class ACTION_TOOLBAR;
 class BITMAP_BUTTON;
 class EDA_BASE_FRAME;
+class EDITORS_WINDOW;
 class KICAD_SETTINGS;
 class PANEL_KICAD_LAUNCHER;
 class PLUGIN_CONTENT_MANAGER;
@@ -98,6 +103,16 @@ public:
                                 int aSchFileType, int aPcbFileType );
 
     /**
+     * Import a non-KiCad project (or a standalone schematic/PCB file) from a path that has
+     * already been selected by the user.  Prompts for the destination folder and converts
+     * the input into a KiCad project.
+     */
+    void ImportNonKiCadProjectFromPath( const wxString& aInputPath,
+                                        const std::vector<std::string>& aSchFileExtensions,
+                                        const std::vector<std::string>& aPcbFileExtensions,
+                                        int aSchFileType, int aPcbFileType );
+
+    /**
      * Open dialog to import Altium project files.
      */
     void OnImportAltiumProjectFiles( wxCommandEvent& event );
@@ -153,16 +168,105 @@ public:
     void CreateNewProject( const wxFileName& aProjectFileName, bool aCreateStubFiles = true );
 
     /**
-     * Closes the project, and saves it if aSave is true;
+     * Unloads the active project, saving it if aSave is true, and closes its editors.
+     *
+     * The other projects listed in the project tree pane are left untouched.
      */
     bool CloseProject( bool aSave );
 
     /**
-     * Loads a new project
+     * Closes the active project and removes it from the project tree pane.  If other
+     * projects are still listed there, the most recently opened one of them is made active.
+     */
+    void CloseActiveProject();
+
+    /**
+     * Loads a project and makes it the active one, adding it to the project tree pane if it
+     * is not listed yet.  The projects already listed there stay listed.
+     *
      * @param aProjectFileName is the path to the project to load
      * @return true if the project was successfully loaded
      */
     bool LoadProject( const wxFileName& aProjectFileName );
+
+    /**
+     * Lists projects in the project tree pane without making them active.
+     * Files which are not existing project files are ignored.
+     */
+    void AddProjectsToTree( const std::vector<wxString>& aProjectFileNames );
+
+    /**
+     * Removes a listed project from the project tree pane.  The active project cannot be
+     * removed this way, use CloseActiveProject() instead.
+     */
+    void RemoveProjectFromTree( const wxString& aProjectFileName );
+
+    /**
+     * @return the projects listed in the project tree pane, in the order they were opened.
+     */
+    const std::vector<wxString>& GetTreeProjects() const { return m_treeProjects; }
+
+    /**
+     * @return true if both names designate the same project file.  A legacy project and its
+     *         current format file are the same project.
+     */
+    static bool SameProjectFile( const wxString& aLeft, const wxString& aRight );
+
+    /**
+     * @return the project file of the project selected in the project tree pane, or of the
+     *         active project if nothing is selected there.
+     */
+    wxString GetSelectedProjectFile();
+
+    /**
+     * @return the path of the project selected in the project tree pane, or of the active
+     *         project if nothing is selected there.
+     */
+    wxString GetSelectedProjectPath();
+
+    /**
+     * Makes the project selected in the project tree pane the active project, if a different
+     * project is selected there.
+     *
+     * @return false if switching was cancelled or failed.
+     */
+    bool ActivateSelectedProject();
+
+    /**
+     * Show an editor on a tab of the editors window of a project, and select its tab.
+     *
+     * @return true if the editor is shown inside that window.  False if the editor is a
+     *         window of its own, which is then left alone.
+     */
+    bool ShowEditorInHost( KIWAY_PLAYER* aEditor );
+
+    /// Show the library editors window, with the symbol and footprint editors on its tabs
+    void ShowLibraryEditors();
+
+    /// @return true if this instance shows the editors of a project, for the instance
+    ///         which lists the projects and has no editors of its own
+    bool IsEditorHostMode() const { return m_editorHostMode; }
+
+    /// Makes this instance the host of the editors of a project
+    void SetEditorHostMode( const wxString& aType )
+    {
+        m_editorHostMode = true;
+        m_editorHostType = aType;
+    }
+
+    /// Show the editors this instance hosts, as asked on the command line
+    void StartEditorHost();
+
+    /**
+     * Show an editor of a project in the editors window of that project, a window of its
+     * own, which belongs to another instance of KiCad.
+     *
+     * @param aProjectFile is the project whose editor is wanted.
+     * @param aType is "sch", "pcb", "ds" for the editors of the project, "lib", "lib-sym" or
+     *             "lib-fp" for the library editors.
+     * @return true if the editors window was asked to show the editor.
+     */
+    bool OpenEditorsWindow( const wxString& aProjectFile, const wxString& aType );
 
     void OpenJobsFile( const wxFileName& aFileName, bool aCreate = false,
                        bool aResaveProjectPreferences = true );
@@ -244,6 +348,35 @@ private:
 
     void updatePcmButtonBadge();
 
+    /**
+     * Lists a project in the project tree pane, in the order projects were opened.
+     */
+    void addTreeProject( const wxString& aProjectFileName );
+
+    /**
+     * Removes listed projects whose file no longer exists.  The active project is kept.
+     */
+    void pruneTreeProjects();
+
+    /**
+     * @return the listed projects with the active one first, to restore them at the next start.
+     */
+    std::vector<wxString> GetRestorableTreeProjects() const;
+
+    /// Runs the action showing an editor of the given type in this instance
+    void RunEditorAction( FRAME_T aType );
+
+    /// Removes the editor hosts which are gone from the list of editor hosts
+    void cleanEditorHostProcesses();
+
+    long FindEditorHostProcess( const wxString& aProjectFile );
+
+    /// Asks the editors window of another instance to show an editor, or only to come forward
+    void RaiseEditorsWindow( long aPid, FRAME_T aType );
+
+    /// Closes the editors window of another instance
+    void CloseEditorsWindow( long aPid );
+
 private:
     bool                  m_openSavedWindows;
     bool                  m_restoredFromHistory;  ///< Set after restore to mark editors dirty
@@ -255,7 +388,29 @@ private:
     LOCAL_HISTORY_PANE*   m_historyPane;
     wxAuiNotebook*        m_notebook;
     PANEL_KICAD_LAUNCHER* m_launcher;
-    int                   m_lastToolbarIconSize;
+    int                    m_lastToolbarIconSize;
+
+    /// Window showing the schematic, PCB and drawing sheet editors on its tabs
+    EDITORS_WINDOW*        m_editorsFrame;
+    /// Window showing the symbol and footprint editors on its tabs
+    EDITORS_WINDOW*        m_libraryFrame;
+
+    /// Projects listed in the project tree pane, in the order they were opened
+    std::vector<wxString>  m_treeProjects;
+
+    /// Shows the editors of a project in an editors window of their own, for another instance
+    bool     m_editorHostMode;
+    wxString m_editorHostType;
+
+    /// The instances showing the editors of the projects
+    struct EDITOR_HOST_PROCESS
+    {
+        wxString project;
+        long     pid;
+    };
+
+    std::vector<EDITOR_HOST_PROCESS> m_editorHosts;
+    long                     m_libraryHostPid;
 
     std::shared_ptr<PLUGIN_CONTENT_MANAGER> m_pcm;
     BITMAP_BUTTON*                          m_pcmButton;

@@ -781,18 +781,8 @@ PCB_LAYER_ID BOARD::GetLayerID( const wxString& aLayerName ) const
 
 const wxString BOARD::GetLayerName( PCB_LAYER_ID aLayer ) const
 {
-    // All layer names are stored in the BOARD.
-    if( IsLayerEnabled( aLayer ) )
-    {
-        auto it = m_layers.find( aLayer );
-
-        // Standard names were set in BOARD::BOARD() but they may be over-ridden by
-        // BOARD::SetLayerName().  For copper layers, return the user defined layer name,
-        // if it was set.  Otherwise return the Standard English layer name.
-        if( it != m_layers.end() && !it->second.m_userName.IsEmpty() )
-            return it->second.m_userName;
-    }
-
+    // The layer names follow the Altium Designer naming: the names a board file may carry
+    // for its layers are not shown
     return GetStandardLayerName( aLayer );
 }
 

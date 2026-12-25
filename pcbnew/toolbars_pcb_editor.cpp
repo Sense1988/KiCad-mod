@@ -207,15 +207,16 @@ std::optional<TOOLBAR_CONFIGURATION> PCB_EDIT_TOOLBAR_SETTINGS::DefaultToolbarCo
               .AppendAction( PCB_ACTIONS::showLayersManager )
               .AppendAction( ACTIONS::showProperties );
 
-        break;
-
-    case TOOLBAR_LOC::RIGHT:
-        config.AppendGroup( TOOLBAR_GROUP_CONFIG( _( "Selection modes" ) )
+        // The tools of the right toolbar follow the left ones, so that both columns of
+        // tools make one toolbar below the left toolbar
+        {
+            TOOLBAR_CONFIGURATION rightConfig;
+        rightConfig.AppendGroup( TOOLBAR_GROUP_CONFIG( _( "Selection modes" ) )
                             .AddAction( ACTIONS::selectSetRect )
                             .AddAction( ACTIONS::selectSetLasso ) )
               .AppendAction( PCB_ACTIONS::localRatsnestTool );
 
-        config.AppendSeparator()
+        rightConfig.AppendSeparator()
               .AppendAction( PCB_ACTIONS::placeFootprint )
               .AppendGroup( TOOLBAR_GROUP_CONFIG( _( "Track routing tools" ) )
                             .AddAction( PCB_ACTIONS::routeSingleTrack )
@@ -257,7 +258,7 @@ std::optional<TOOLBAR_CONFIGURATION> PCB_EDIT_TOOLBAR_SETTINGS::DefaultToolbarCo
                   } )
               .AppendAction( PCB_ACTIONS::drawRuleArea );
 
-        config.AppendSeparator()
+        rightConfig.AppendSeparator()
               .AppendAction( PCB_ACTIONS::drawLine )
               .AppendAction( PCB_ACTIONS::drawArc )
               .WithContextMenu(
@@ -290,14 +291,22 @@ std::optional<TOOLBAR_CONFIGURATION> PCB_EDIT_TOOLBAR_SETTINGS::DefaultToolbarCo
               .AppendAction( PCB_ACTIONS::placeBarcode )
               .AppendAction( ACTIONS::deleteTool );
 
-        config.AppendSeparator()
+        rightConfig.AppendSeparator()
               .AppendGroup( TOOLBAR_GROUP_CONFIG( _( "PCB origins and points" ) )
                             .AddAction( ACTIONS::gridSetOrigin )
                             .AddAction( PCB_ACTIONS::drillOrigin ) )
                             .AppendAction( PCB_ACTIONS::placePoint )
               .AppendAction( ACTIONS::measureTool );
 
+            for( const TOOLBAR_ITEM& item : rightConfig.m_toolbarItems )
+                config.m_toolbarItems.push_back( item );
+        }
+
         break;
+
+    case TOOLBAR_LOC::RIGHT:
+        // Merged into the left toolbar
+        return std::nullopt;
 
     case TOOLBAR_LOC::TOP_MAIN:
         if( Kiface().IsSingle() )
@@ -309,6 +318,7 @@ std::optional<TOOLBAR_CONFIGURATION> PCB_EDIT_TOOLBAR_SETTINGS::DefaultToolbarCo
         config.AppendAction( ACTIONS::save );
 
         config.AppendSeparator()
+              .AppendAction( PCB_ACTIONS::exportAltiumPcbDoc )
               .AppendAction( PCB_ACTIONS::boardSetup );
 
         config.AppendSeparator()
@@ -370,7 +380,6 @@ std::optional<TOOLBAR_CONFIGURATION> PCB_EDIT_TOOLBAR_SETTINGS::DefaultToolbarCo
               .AppendControl( PCB_ACTION_TOOLBAR_CONTROLS::viaDiameter );
 
         config.AppendSeparator()
-              .AppendControl( ACTION_TOOLBAR_CONTROLS::layerSelector )
               .AppendAction( PCB_ACTIONS::selectLayerPair );
 
         config.AppendSeparator()

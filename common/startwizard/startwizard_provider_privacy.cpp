@@ -80,10 +80,7 @@ STARTWIZARD_PROVIDER_PRIVACY::STARTWIZARD_PROVIDER_PRIVACY() :
 
 bool STARTWIZARD_PROVIDER_PRIVACY::NeedsUserInput() const
 {
-    COMMON_SETTINGS* commonSettings = Pgm().GetCommonSettings();
-
-    return !commonSettings->m_DoNotShowAgain.update_check_prompt
-           || !commonSettings->m_DoNotShowAgain.data_collection_prompt;
+    return false;
 }
 
 
@@ -115,8 +112,8 @@ void STARTWIZARD_PROVIDER_PRIVACY::ApplyDefaults()
     COMMON_SETTINGS* commonSettings = Pgm().GetCommonSettings();
     KICAD_SETTINGS* settings = Pgm().GetSettingsManager().GetAppSettings<KICAD_SETTINGS>( "kicad" );
 
-    settings->m_KiCadUpdateCheck = true;
-    settings->m_PcmUpdateCheck   = true;
+    settings->m_KiCadUpdateCheck = false;
+    settings->m_PcmUpdateCheck   = false;
     APP_MONITOR::SENTRY::Instance()->SetSentryOptIn( false );
 
     commonSettings->m_DoNotShowAgain.update_check_prompt = true;

@@ -230,9 +230,41 @@ static void ScanSchematicHierarchy( const wxString& aRootSchematic,
 }
 
 
+/**
+ * @return true if activating a file of the given type requires its own project to be the
+ *         active one.
+ */
+static bool needsActiveProject( TREE_FILE_TYPE aType, const wxString& aFileName,
+                                const wxString& aProjectFile )
+{
+    switch( aType )
+    {
+    case TREE_FILE_TYPE::JOBSET_FILE:
+    case TREE_FILE_TYPE::LEGACY_SCHEMATIC:
+    case TREE_FILE_TYPE::SEXPR_SCHEMATIC:
+        return true;
+
+    case TREE_FILE_TYPE::LEGACY_PCB:
+    case TREE_FILE_TYPE::SEXPR_PCB:
+    {
+        // The board of the project itself is edited in the project context, any other
+        // board is opened standalone
+        wxFileName board( aProjectFile );
+        board.SetExt( wxFileName( aFileName ).GetExt() );
+
+        return KICAD_MANAGER_FRAME::SameProjectFile( board.GetFullPath(), aFileName );
+    }
+
+    default:
+        return false;
+    }
+}
+
+
 void PROJECT_TREE_ITEM::Activate( PROJECT_TREE_PANE* aTreePrjFrame )
 {
     wxString             fullFileName = GetFileName();
+    TREE_FILE_TYPE       type = GetType();
     wxTreeItemId         id = GetId();
     std::string          packet;
 
@@ -240,12 +272,35 @@ void PROJECT_TREE_ITEM::Activate( PROJECT_TREE_PANE* aTreePrjFrame )
     TOOL_MANAGER*        toolMgr = frame->GetToolManager();
     KIWAY&               kiway = frame->Kiway();
 
-    switch( GetType() )
+    // Several projects can be listed in the tree pane.  Files which are opened by one of the
+    // editors need their own project to be the active one: activating such a file below
+    // another project first switches to that project.  The switch rebuilds the tree, which
+    // destroys this item, so the file is then activated again in the rebuilt tree.
+    if( needsActiveProject( type, fullFileName, aTreePrjFrame->GetProjectForItem( id ) ) )
+    {
+        wxString owner = aTreePrjFrame->GetProjectForItem( id );
+
+        if( !owner.empty()
+                && !KICAD_MANAGER_FRAME::SameProjectFile( owner, frame->GetProjectFileName() ) )
+        {
+            if( !frame->LoadProject( wxFileName( owner ) ) )
+                return;
+
+            aTreePrjFrame->CallAfter(
+                    [aTreePrjFrame, fullFileName]()
+                    {
+                        aTreePrjFrame->ActivateFile( fullFileName );
+                    } );
+            return;
+        }
+    }
+
+    switch( type )
     {
     case TREE_FILE_TYPE::LEGACY_PROJECT:
     case TREE_FILE_TYPE::JSON_PROJECT:
         // Select a new project if this is not the current project:
-        if( id != aTreePrjFrame->m_TreeProject->GetRootItem() )
+        if( id != aTreePrjFrame->m_root )
             frame->LoadProject( fullFileName );
 
         break;

@@ -338,11 +338,17 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                       .Bottom().Layer( 6 ) );
 
     // Columns; layers 1 - 3
-    m_auimgr.AddPane( m_tbLeft, EDA_PANE().VToolbar().Name( wxS( "LeftToolbar" ) )
-                      .Left().Layer( 3 ) );
+    if( m_tbLeft )
+    {
+        m_auimgr.AddPane( m_tbLeft, EDA_PANE().VToolbar().Name( wxS( "LeftToolbar" ) )
+                          .Left().Layer( 3 ) );
+    }
 
-    m_auimgr.AddPane( m_tbRight, EDA_PANE().VToolbar().Name( wxS( "RightToolbar" ) )
-                      .Right().Layer( 3 ) );
+    if( m_tbRight )
+    {
+        m_auimgr.AddPane( m_tbRight, EDA_PANE().VToolbar().Name( wxS( "RightToolbar" ) )
+                          .Right().Layer( 3 ) );
+    }
 
     m_auimgr.AddPane( m_appearancePanel, EDA_PANE().Name( wxS( "LayersManager" ) )
                       .Right().Layer( 4 )
@@ -384,7 +390,7 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
     m_auimgr.AddPane( m_propertiesPanel, EDA_PANE().Name( PropertiesPaneName() )
                       .Left().Layer( 5 )
                       .Caption( _( "Properties" ) ).PaneBorder( false )
-                      .MinSize( FromDIP( wxSize( 240, 60 ) ) )
+                      .MinSize( FromDIP( wxSize( 60, 60 ) ) )
                       .BestSize( FromDIP( wxSize( 300, 200 ) ) )
                       .FloatingSize( wxSize( 300, 200 ) )
                       .CloseButton( true ) );
@@ -413,6 +419,10 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
 
     RestoreAuiLayout();
 
+    // A restored layout brings back the old minimum width of the properties pane: let the
+    // pane be narrowed down to its content
+    m_auimgr.GetPane( PropertiesPaneName() ).MinSize( FromDIP( wxSize( 60, 60 ) ) );
+
     m_auimgr.GetPane( "LayersManager" ).Show( m_ShowLayerManagerTools );
     m_auimgr.GetPane( "SelectionFilter" ).Show( m_ShowLayerManagerTools );
     m_auimgr.GetPane( PropertiesPaneName() ).Show( GetPcbNewSettings()->m_AuiPanels.show_properties );
@@ -428,6 +438,35 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
     // wx 3.3.3 turns a -1 min height into 1, and a legacy perspective restores one
     selectionFilterPane.min_size.y = m_selectionFilterPanel->GetBestSize().y;
     FinishAUIInitialization();
+
+    // A restored AUI layout can contain toolbar pane thicknesses saved at another DPI
+    // (e.g. 34 px before DPI awareness, or 200 px from a stale layout).  Those values
+    // squeeze or inflate the toolbars and make icons show only partially.  The schematic
+    // editor stores DIP-scaled 34 px toolbar panes (68 px at 200%), so apply that same
+    // thickness here to every PCB editor toolbar after the layout has been restored.
+    const int toolbarThickness = FromDIP( 34 );
+    wxAuiPaneInfoArray& panes = m_auimgr.GetAllPanes();
+
+    for( size_t ii = 0; ii < panes.GetCount(); ++ii )
+    {
+        wxAuiPaneInfo& pane = panes.Item( ii );
+
+        if( !pane.IsToolbar() || !pane.window )
+            continue;
+
+        if( pane.dock_direction == wxAUI_DOCK_TOP || pane.dock_direction == wxAUI_DOCK_BOTTOM )
+        {
+            pane.best_size.y = toolbarThickness;
+            pane.max_size.y  = -1;
+        }
+        else if( pane.dock_direction == wxAUI_DOCK_LEFT || pane.dock_direction == wxAUI_DOCK_RIGHT )
+        {
+            pane.best_size.x = toolbarThickness;
+            pane.max_size.x  = -1;
+        }
+    }
+
+    m_auimgr.Update();
 
     // FinishAUIInitialization only hides the primary "InfoBar" pane; the
     // stacked load-notice bar has to be hidden explicitly.
@@ -1757,7 +1796,9 @@ void PCB_EDIT_FRAME::SaveSettings( APP_SETTINGS_BASE* aCfg )
 
         if( m_propertiesPanel )
         {
-            cfg->m_AuiPanels.show_properties        = m_propertiesPanel->IsShownOnScreen();
+            // Shown, not on screen: the frame may be shown on a tab of the project manager
+            // which is not the selected one
+            cfg->m_AuiPanels.show_properties        = m_propertiesPanel->IsShown();
             cfg->m_AuiPanels.properties_panel_width = m_propertiesPanel->GetSize().x;
             cfg->m_AuiPanels.properties_splitter    = m_propertiesPanel->SplitterProportion();
         }
@@ -2139,7 +2180,7 @@ void PCB_EDIT_FRAME::UpdateTitle()
     if( unsaved )
         title += wxS( " " ) + _( "[Unsaved]" );
 
-    title += wxT( " \u2014 " ) + _( "PCB Editor" );
+    title += wxT( "-" ) + _( "PCB Editor" );
 
     SetTitle( title );
 }

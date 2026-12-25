@@ -83,7 +83,7 @@ void SYMBOL_EDIT_FRAME::UpdateTitle()
         title = _( "[no symbol loaded]" );
     }
 
-    title += wxT( " \u2014 " ) + _( "Symbol Editor" );
+    title += wxT( "-" ) + _( "Symbol Editor" );
     SetTitle( title );
 }
 

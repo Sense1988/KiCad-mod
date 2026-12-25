@@ -261,6 +261,8 @@ enum class BITMAPS : unsigned int
     hotkeys,
     hv45mode,
     icon_3d,
+    icon_altium_intlib,
+    icon_altium_intlib_24,
     icon_bitmap2component,
     icon_bitmap2component_16,
     icon_bitmap2component_24,

@@ -235,11 +235,17 @@ FOOTPRINT_EDIT_FRAME::FOOTPRINT_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                       .Left().Layer( 3 )
                       .Caption( _( "Properties" ) ).PaneBorder( false )
                       .MinSize( FromDIP( wxSize( 240, 60 ) ) ).BestSize( FromDIP( wxSize( 300, 200 ) ) ) );
-    m_auimgr.AddPane( m_tbLeft, EDA_PANE().VToolbar().Name( "LeftToolbar" )
-                      .Left().Layer( 2 ) );
+    if( m_tbLeft )
+    {
+        m_auimgr.AddPane( m_tbLeft, EDA_PANE().VToolbar().Name( "LeftToolbar" )
+                          .Left().Layer( 2 ) );
+    }
 
-    m_auimgr.AddPane( m_tbRight, EDA_PANE().VToolbar().Name( "RightToolbar" )
-                      .Right().Layer(2) );
+    if( m_tbRight )
+    {
+        m_auimgr.AddPane( m_tbRight, EDA_PANE().VToolbar().Name( "RightToolbar" )
+                          .Right().Layer( 2 ) );
+    }
     m_auimgr.AddPane( m_appearancePanel, EDA_PANE().Name( "LayersManager" )
                       .Right().Layer( 3 )
                       .Caption( _( "Appearance" ) ).PaneBorder( false )
@@ -276,6 +282,35 @@ FOOTPRINT_EDIT_FRAME::FOOTPRINT_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
     DragAcceptFiles( true );
 
     FinishAUIInitialization();
+
+    // A restored AUI layout can contain toolbar pane thicknesses saved at another DPI
+    // (e.g. 34 px before DPI awareness, or 200 px from a stale layout).  Those values
+    // squeeze or inflate the toolbars and make icons show only partially.  The schematic
+    // editor stores DIP-scaled 34 px toolbar panes (68 px at 200%), so apply that same
+    // thickness here to every footprint editor toolbar after the layout has been restored.
+    const int toolbarThickness = FromDIP( 34 );
+    wxAuiPaneInfoArray& toolbarPanes = m_auimgr.GetAllPanes();
+
+    for( size_t ii = 0; ii < toolbarPanes.GetCount(); ++ii )
+    {
+        wxAuiPaneInfo& pane = toolbarPanes.Item( ii );
+
+        if( !pane.IsToolbar() || !pane.window )
+            continue;
+
+        if( pane.dock_direction == wxAUI_DOCK_TOP || pane.dock_direction == wxAUI_DOCK_BOTTOM )
+        {
+            pane.best_size.y = toolbarThickness;
+            pane.max_size.y  = -1;
+        }
+        else if( pane.dock_direction == wxAUI_DOCK_LEFT || pane.dock_direction == wxAUI_DOCK_RIGHT )
+        {
+            pane.best_size.x = toolbarThickness;
+            pane.max_size.x  = -1;
+        }
+    }
+
+    m_auimgr.Update();
 
     // Apply saved visibility stuff at the end
     wxAuiPaneInfo& treePane = m_auimgr.GetPane( "Footprints" );
@@ -851,7 +886,9 @@ void FOOTPRINT_EDIT_FRAME::SaveSettings( APP_SETTINGS_BASE* aCfg )
 
         if( m_propertiesPanel )
         {
-            cfg->m_AuiPanels.show_properties        = m_propertiesPanel->IsShownOnScreen();
+            // Shown, not on screen: the frame may be shown on a tab of the project manager
+            // which is not the selected one
+            cfg->m_AuiPanels.show_properties        = m_propertiesPanel->IsShown();
             cfg->m_AuiPanels.properties_panel_width = m_propertiesPanel->GetSize().x;
             cfg->m_AuiPanels.properties_splitter    = m_propertiesPanel->SplitterProportion();
         }
@@ -1132,7 +1169,7 @@ void FOOTPRINT_EDIT_FRAME::UpdateTitle()
         title = _( "[no footprint loaded]" );
     }
 
-    title += wxT( " \u2014 " ) + _( "Footprint Editor" );
+    title += wxT( "-" ) + _( "Footprint Editor" );
 
     SetTitle( title );
 }

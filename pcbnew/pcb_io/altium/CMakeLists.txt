@@ -4,6 +4,7 @@
 set( ALTIUM2PCBNEW_SRCS
     altium_parser_pcb.cpp
     altium_pcb.cpp
+    altium_pcb_exporter.cpp
     altium_pcb_compound_file.cpp
     altium_rule_transformer.cpp
     pcb_io_altium_circuit_maker.cpp
@@ -16,7 +17,8 @@ add_library( altium2pcbnew STATIC ${ALTIUM2PCBNEW_SRCS} )
 
 target_link_libraries( altium2pcbnew
     pcbcommon
-    compoundfilereader )
+    compoundfilereader
+    ZLIB::ZLIB )
 
 target_include_directories( altium2pcbnew
     PUBLIC

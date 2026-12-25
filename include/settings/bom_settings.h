@@ -102,12 +102,12 @@ KICOMMON_API bool operator<( const BOM_FMT_PRESET& lhs, const BOM_FMT_PRESET& rh
 KICOMMON_API void to_json( nlohmann::json& j, const BOM_FMT_PRESET& f );
 KICOMMON_API void from_json( const nlohmann::json& j, BOM_FMT_PRESET& f );
 
-#if defined( __MINGW32__ )
+#if defined( __MINGW32__ ) && !defined( __clang__ )
 template class KICOMMON_API PARAM_LIST<struct BOM_PRESET>;
 template class KICOMMON_API PARAM_LIST<struct BOM_FMT_PRESET>;
 #else
-extern template class APIVISIBLE PARAM_LIST<BOM_PRESET>;
-extern template class APIVISIBLE PARAM_LIST<BOM_FMT_PRESET>;
+extern template class KICOMMON_API PARAM_LIST<BOM_PRESET>;
+extern template class KICOMMON_API PARAM_LIST<BOM_FMT_PRESET>;
 #endif
 
 #endif

@@ -72,8 +72,15 @@ public:
     int ShowPlayer( const TOOL_EVENT& aEvent );
     int Execute( const TOOL_EVENT& aEvent );
 
+    /// Show the library editors window
+    int EditLibraries( const TOOL_EVENT& aEvent );
+
+    /// Show the drawing sheet editor, inside the project manager window where it can be
+    int EditDrawingSheet( const TOOL_EVENT& aEvent );
+
     int ShowDesignBlockLibTable( const TOOL_EVENT& aEvent );
     int ShowPluginManager( const TOOL_EVENT& aEvent );
+    int ImportAltiumFile( const TOOL_EVENT& aEvent );
 
     ///< Set up handlers for various events.
     void setTransitions() override;

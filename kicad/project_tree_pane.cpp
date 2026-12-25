@@ -23,6 +23,7 @@
  * 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA
  */
 
+#include <algorithm>
 #include <stack>
 #include <git/git_backend.h>
 
@@ -164,6 +165,7 @@ enum project_tree_ids
 {
     ID_PROJECT_TXTEDIT = 8700, // Start well above wxIDs
     ID_PROJECT_SWITCH_TO_OTHER,
+    ID_PROJECT_CLOSE,
     ID_PROJECT_NEWDIR,
     ID_PROJECT_OPEN_DIR,
     ID_PROJECT_DELETE,
@@ -202,6 +204,7 @@ BEGIN_EVENT_TABLE( PROJECT_TREE_PANE, wxSashLayoutWindow )
     EVT_TREE_ITEM_RIGHT_CLICK( ID_PROJECT_TREE, PROJECT_TREE_PANE::onRight )
     EVT_MENU( ID_PROJECT_TXTEDIT, PROJECT_TREE_PANE::onOpenSelectedFileWithTextEditor )
     EVT_MENU( ID_PROJECT_SWITCH_TO_OTHER, PROJECT_TREE_PANE::onSwitchToSelectedProject )
+    EVT_MENU( ID_PROJECT_CLOSE, PROJECT_TREE_PANE::onCloseProject )
     EVT_MENU( ID_PROJECT_NEWDIR, PROJECT_TREE_PANE::onCreateNewDirectory )
     EVT_MENU( ID_PROJECT_OPEN_DIR, PROJECT_TREE_PANE::onOpenDirectory )
     EVT_MENU( ID_PROJECT_DELETE, PROJECT_TREE_PANE::onDeleteFile )
@@ -317,6 +320,27 @@ void PROJECT_TREE_PANE::onSwitchToSelectedProject( wxCommandEvent& event )
     wxString prj_filename = tree_data[0]->GetFileName();
 
     m_Parent->LoadProject( prj_filename );
+}
+
+
+void PROJECT_TREE_PANE::onCloseProject( wxCommandEvent& event )
+{
+    std::vector<PROJECT_TREE_ITEM*> tree_data = GetSelectedData();
+
+    if( tree_data.size() != 1 )
+        return;
+
+    if( tree_data[0]->GetId() == m_root )
+    {
+        // Active project: its editors are closed and another listed project, if any,
+        // becomes active
+        m_Parent->CloseActiveProject();
+        return;
+    }
+
+    // The project is only listed: removing it from the tree pane closes nothing
+    m_Parent->RemoveProjectFromTree( tree_data[0]->GetFileName() );
+    ReCreateTreePrj();
 }
 
 
@@ -501,8 +525,17 @@ wxTreeItemId PROJECT_TREE_PANE::addItemToProjectTree( const wxString& aName,
 
     wxString   file = wxFileNameFromPath( aName );
     wxFileName currfile( file );
-    wxFileName project( m_Parent->GetProjectFileName() );
-    bool       showAllSchematics = m_TreeProject->GetGitRepo() != nullptr;
+    wxString   projectFile = GetProjectForItem( aParent );
+
+    if( projectFile.empty() )
+        projectFile = m_Parent->GetProjectFileName();
+
+    wxFileName project( projectFile );
+
+    // The git repository, if any, is the one of the active project
+    bool showAllSchematics = m_TreeProject->GetGitRepo() != nullptr
+                             && KICAD_MANAGER_FRAME::SameProjectFile( projectFile,
+                                                                      m_Parent->GetProjectFileName() );
 
     // Ignore legacy projects with the same name as the current project
     if( ( type == TREE_FILE_TYPE::LEGACY_PROJECT )
@@ -661,6 +694,207 @@ wxTreeItemId PROJECT_TREE_PANE::addItemToProjectTree( const wxString& aName,
 }
 
 
+wxTreeItemId PROJECT_TREE_PANE::addProjectRoot( const wxTreeItemId& aParent,
+                                                const wxString& aProjectFileName, bool aActive )
+{
+    wxFileName fn( aProjectFileName );
+    bool       prjReset = false;
+
+    if( !fn.IsOk() )
+    {
+        fn.Clear();
+        fn.SetPath( PATHS::GetDefaultUserProjectsPath() );
+        fn.SetName( NAMELESS_PROJECT );
+        fn.SetExt( FILEEXT::ProjectFileExtension );
+        prjReset = true;
+    }
+
+    bool prjOpened = fn.FileExists();
+
+    // We may have opened a legacy project, in which case the project file name is the
+    // name of the migrated (new format) file, which may not have been saved to disk yet.
+    if( !prjOpened && !prjReset )
+    {
+        fn.SetExt( FILEEXT::LegacyProjectFileExtension );
+        prjOpened = fn.FileExists();
+
+        // Set the ext back so that in the tree view we see the (not-yet-saved) new file
+        fn.SetExt( FILEEXT::ProjectFileExtension );
+    }
+
+    TREE_FILE_TYPE type = ( aActive || fn.GetExt().CmpNoCase( FILEEXT::ProjectFileExtension ) == 0 )
+                                  ? TREE_FILE_TYPE::JSON_PROJECT
+                                  : TREE_FILE_TYPE::LEGACY_PROJECT;
+
+    wxTreeItemId root = m_TreeProject->AppendItem( aParent, fn.GetFullName(),
+                                                   static_cast<int>( TREE_FILE_TYPE::ROOT ),
+                                                   static_cast<int>( TREE_FILE_TYPE::ROOT ) );
+
+    // The main project file is now a JSON file
+    PROJECT_TREE_ITEM* data = new PROJECT_TREE_ITEM( type, fn.GetFullPath(), m_TreeProject );
+
+    m_TreeProject->SetItemData( root, data );
+
+    // The active project is the one the launcher and the editors act on
+    m_TreeProject->SetItemBold( root, aActive );
+
+    // Now adding all current files if available
+    if( prjOpened )
+    {
+        wxString pro_dir = wxPathOnly( aProjectFileName );
+        wxDir dir( pro_dir );
+
+        if( dir.IsOpened() )    // protected dirs will not open, see "man opendir()"
+        {
+            std::vector<wxString> projects = getProjects( dir );
+            wxString              filename;
+            bool                  haveFile = dir.GetFirst( &filename );
+
+            while( haveFile )
+            {
+                if( filename != fn.GetFullName() )
+                {
+                    wxString name = dir.GetName() + wxFileName::GetPathSeparator() + filename;
+
+                    // Add items living in the project directory, and populate the item
+                    // if it is a directory (sub directories will be not populated)
+                    addItemToProjectTree( name, root, &projects, true );
+                }
+
+                haveFile = dir.GetNext( &filename );
+            }
+        }
+    }
+    else
+    {
+        m_TreeProject->AppendItem( root, wxT( "Empty project" ) );
+    }
+
+    m_TreeProject->Expand( root );
+
+    // Sort filenames by alphabetic order
+    m_TreeProject->SortChildren( root );
+
+    return root;
+}
+
+
+bool PROJECT_TREE_PANE::isProjectRoot( const wxTreeItemId& aItem )
+{
+    // The root items are recorded when the tree is built: with a hidden tree root, the
+    // parent reported for a root item depends on the platform
+    return std::find( m_projectRoots.begin(), m_projectRoots.end(), aItem ) != m_projectRoots.end();
+}
+
+
+wxString PROJECT_TREE_PANE::GetProjectForItem( const wxTreeItemId& aItem )
+{
+    if( !m_TreeProject || !aItem.IsOk() )
+        return wxEmptyString;
+
+    wxTreeItemId treeRoot = m_TreeProject->GetRootItem();
+
+    if( !treeRoot.IsOk() || aItem == treeRoot )
+        return wxEmptyString;
+
+    // Walk up to the root item of the project the item is listed below
+    wxTreeItemId item = aItem;
+
+    while( item.IsOk() && !isProjectRoot( item ) )
+    {
+        wxTreeItemId parent = m_TreeProject->GetItemParent( item );
+
+        if( !parent.IsOk() || parent == item || parent == treeRoot )
+            return wxEmptyString;
+
+        item = parent;
+    }
+
+    if( !item.IsOk() )
+        return wxEmptyString;
+
+    PROJECT_TREE_ITEM* data = GetItemIdData( item );
+
+    if( !data )
+        return wxEmptyString;
+
+    return data->GetFileName();
+}
+
+
+wxString PROJECT_TREE_PANE::GetSelectedProject()
+{
+    if( !m_TreeProject )
+        return wxEmptyString;
+
+    wxArrayTreeItemIds selection;
+
+    m_TreeProject->GetSelections( selection );
+
+    for( const wxTreeItemId item : selection )
+    {
+        wxString project = GetProjectForItem( item );
+
+        if( !project.empty() )
+            return project;
+    }
+
+    return wxEmptyString;
+}
+
+
+wxTreeItemId PROJECT_TREE_PANE::findItemByFileName( const wxString& aFileName )
+{
+    if( !m_TreeProject || aFileName.empty() )
+        return wxTreeItemId();
+
+    // Look below the root item of every project listed in the tree pane
+    for( const wxTreeItemId& project : m_projectRoots )
+    {
+        std::vector<wxTreeItemId> items;
+
+        items.push_back( project );
+        m_TreeProject->GetItemsRecursively( project, items );
+
+        for( const wxTreeItemId& item : items )
+        {
+            PROJECT_TREE_ITEM* data = GetItemIdData( item );
+
+            if( data && data->GetFileName() == aFileName )
+                return item;
+        }
+    }
+
+    return wxTreeItemId();
+}
+
+
+void PROJECT_TREE_PANE::selectItemByFileName( const wxString& aFileName )
+{
+    wxTreeItemId item = findItemByFileName( aFileName );
+
+    if( !item.IsOk() )
+        return;
+
+    // Selecting is not activating: the item is only activated by a double click
+    m_TreeProject->SelectItem( item );
+    m_TreeProject->EnsureVisible( item );
+}
+
+
+void PROJECT_TREE_PANE::ActivateFile( const wxString& aFileName )
+{
+    wxTreeItemId         item = findItemByFileName( aFileName );
+    PROJECT_TREE_ITEM*   data = item.IsOk() ? GetItemIdData( item ) : nullptr;
+
+    if( !data )
+        return;
+
+    m_TreeProject->SelectItem( item );
+    data->Activate( this );
+}
+
+
 void PROJECT_TREE_PANE::ReCreateTreePrj()
 {
     std::lock_guard<std::mutex> lock1( m_gitStatusMutex );
@@ -675,15 +909,26 @@ void PROJECT_TREE_PANE::ReCreateTreePrj()
     m_gitTreeCache.clear();
     m_gitStatusIcons.clear();
 
-    wxString pro_dir = m_Parent->GetProjectFileName();
+    // The tree is rebuilt whenever the active project changes.  Keep the item the user
+    // selected, so that the project selected before launching an editor from the launcher
+    // stays selected.
+    wxString selectedFile;
+
+    if( m_TreeProject )
+    {
+        std::vector<PROJECT_TREE_ITEM*> selection = GetSelectedData();
+
+        if( !selection.empty() )
+            selectedFile = selection.front()->GetFileName();
+    }
 
     if( !m_TreeProject )
         m_TreeProject = new PROJECT_TREE( this );
     else
         m_TreeProject->DeleteAllItems();
 
-    if( !pro_dir )  // This is empty from PROJECT_TREE_PANE constructor
-        return;
+    m_root = wxTreeItemId();
+    m_projectRoots.clear();
 
     if( m_TreeProject->GetGitRepo() )
     {
@@ -691,22 +936,29 @@ void PROJECT_TREE_PANE::ReCreateTreePrj()
         m_gitIconsInitialized = false;
     }
 
-    wxFileName fn = pro_dir;
-    bool prjReset = false;
+    wxString activeProject = m_Parent->GetProjectFileName();
 
-    if( !fn.IsOk() )
+    // Every project opened in this session is listed, each one as a root item below the
+    // hidden tree root
+    std::vector<wxString> projects = m_Parent->GetTreeProjects();
+
+    if( !activeProject.empty()
+        && !std::any_of( projects.begin(), projects.end(),
+                         [&]( const wxString& project )
+                         {
+                             return KICAD_MANAGER_FRAME::SameProjectFile( project, activeProject );
+                         } ) )
     {
-        fn.Clear();
-        fn.SetPath( PATHS::GetDefaultUserProjectsPath() );
-        fn.SetName( NAMELESS_PROJECT );
-        fn.SetExt( FILEEXT::ProjectFileExtension );
-        prjReset = true;
+        projects.push_back( activeProject );
     }
 
-    bool prjOpened = fn.FileExists();
+    if( projects.empty() )  // No project listed, e.g. from the PROJECT_TREE_PANE constructor
+        return;
 
-    // Bind the git repository to the project tree (if it exists and not disabled for this project)
-    if( Pgm().GetCommonSettings()->m_Git.enableGit
+    wxFileName fn( activeProject );
+
+    // Bind the git repository to the active project (if it exists and not disabled for this project)
+    if( !activeProject.empty() && Pgm().GetCommonSettings()->m_Git.enableGit
         && !Prj().GetLocalSettings().m_GitIntegrationDisabled )
     {
         m_TreeProject->SetGitRepo( KIGIT::PROJECT_GIT_UTILS::GetRepositoryForFile( fn.GetPath().c_str() ) );
@@ -732,64 +984,33 @@ void PROJECT_TREE_PANE::ReCreateTreePrj()
         }
     }
 
-    // We may have opened a legacy project, in which case GetProjectFileName will return the
-    // name of the migrated (new format) file, which may not have been saved to disk yet.
-    if( !prjOpened && !prjReset )
+    wxTreeItemId treeRoot = m_TreeProject->AddRoot( wxEmptyString,
+                                                    static_cast<int>( TREE_FILE_TYPE::ROOT ),
+                                                    static_cast<int>( TREE_FILE_TYPE::ROOT ) );
+
+    for( const wxString& projectFile : projects )
     {
-        fn.SetExt( FILEEXT::LegacyProjectFileExtension );
-        prjOpened = fn.FileExists();
+        bool active = KICAD_MANAGER_FRAME::SameProjectFile( projectFile, activeProject );
 
-        // Set the ext back so that in the tree view we see the (not-yet-saved) new file
-        fn.SetExt( FILEEXT::ProjectFileExtension );
-    }
-
-    // root tree:
-    m_root = m_TreeProject->AddRoot( fn.GetFullName(), static_cast<int>( TREE_FILE_TYPE::ROOT ),
-                                     static_cast<int>( TREE_FILE_TYPE::ROOT ) );
-    m_TreeProject->SetItemBold( m_root, true );
-
-    // The main project file is now a JSON file
-    PROJECT_TREE_ITEM* data = new PROJECT_TREE_ITEM( TREE_FILE_TYPE::JSON_PROJECT, fn.GetFullPath(),
-                                                     m_TreeProject );
-
-    m_TreeProject->SetItemData( m_root, data );
-
-    // Now adding all current files if available
-    if( prjOpened )
-    {
-        pro_dir = wxPathOnly( m_Parent->GetProjectFileName() );
-        wxDir dir( pro_dir );
-
-        if( dir.IsOpened() )    // protected dirs will not open, see "man opendir()"
+        // A listed project whose file is gone is dropped.  The active project is kept: its
+        // file may not have been written to disk yet (legacy project conversion)
+        if( !active && !wxFileName::FileExists( projectFile ) )
         {
-            std::vector<wxString> projects = getProjects( dir );
-            wxString              filename;
-            bool                  haveFile = dir.GetFirst( &filename );
-
-            while( haveFile )
-            {
-                if( filename != fn.GetFullName() )
-                {
-                    wxString name = dir.GetName() + wxFileName::GetPathSeparator() + filename;
-
-                    // Add items living in the project directory, and populate the item
-                    // if it is a directory (sub directories will be not populated)
-                    addItemToProjectTree( name, m_root, &projects, true );
-                }
-
-                haveFile = dir.GetNext( &filename );
-            }
+            m_Parent->RemoveProjectFromTree( projectFile );
+            continue;
         }
-    }
-    else
-    {
-        m_TreeProject->AppendItem( m_root, wxT( "Empty project" ) );
+
+        wxTreeItemId root = addProjectRoot( treeRoot, active ? activeProject : projectFile,
+                                            active );
+
+        m_projectRoots.push_back( root );
+
+        if( active )
+            m_root = root;
     }
 
-    m_TreeProject->Expand( m_root );
-
-    // Sort filenames by alphabetic order
-    m_TreeProject->SortChildren( m_root );
+    if( !selectedFile.empty() )
+        selectItemByFileName( selectedFile );
 
     CallAfter(
             [this] ()
@@ -828,6 +1049,8 @@ void PROJECT_TREE_PANE::onRight( wxTreeEvent& Event )
     bool can_rename = true;
     bool can_delete = true;
     bool run_jobs = false;
+    bool can_close_project = false;
+    bool in_active_project = true;
 
     bool vcs_has_repo    = m_TreeProject->GetGitRepo() != nullptr;
     bool vcs_can_commit  = hasChangedFiles();
@@ -847,7 +1070,7 @@ void PROJECT_TREE_PANE::onRight( wxTreeEvent& Event )
     // Check if the libgit2 library is available via backend
     bool libgit_init = GetGitBackend() && GetGitBackend()->IsLibraryAvailable();
 
-    vcs_menu &= libgit_init;
+    vcs_menu &= libgit_init && in_active_project;
 
     if( selection.size() == 0 )
         return;
@@ -858,6 +1081,7 @@ void PROJECT_TREE_PANE::onRight( wxTreeEvent& Event )
         can_switch_to_project = false;
         can_create_new_directory = false;
         can_rename = false;
+        can_close_project = false;
     }
 
     for( PROJECT_TREE_ITEM* item : selection )
@@ -873,6 +1097,14 @@ void PROJECT_TREE_PANE::onRight( wxTreeEvent& Event )
 
         can_delete = item->CanDelete();
         can_rename = item->CanRename();
+        can_close_project = false;
+
+        if( !KICAD_MANAGER_FRAME::SameProjectFile( GetProjectForItem( item->GetId() ),
+                                                   m_Parent->GetProjectFileName() ) )
+        {
+            // Version control acts on the active project only
+            in_active_project = false;
+        }
 
         switch( item->GetType() )
         {
@@ -880,9 +1112,13 @@ void PROJECT_TREE_PANE::onRight( wxTreeEvent& Event )
         case TREE_FILE_TYPE::LEGACY_PROJECT:
             can_rename = false;
 
-            if( item->GetId() == m_TreeProject->GetRootItem() )
+            // Every project listed in the tree pane has its own root item, which can be
+            // closed; only the root of the active project cannot be switched to
+            can_close_project = isProjectRoot( item->GetId() );
+
+            if( isProjectRoot( item->GetId() ) )
             {
-                can_switch_to_project = false;
+                can_switch_to_project = item->GetId() != m_root;
             }
             else
             {
@@ -931,6 +1167,14 @@ void PROJECT_TREE_PANE::onRight( wxTreeEvent& Event )
         KIUI::AddMenuItem( &popup_menu, ID_PROJECT_SWITCH_TO_OTHER, _( "Switch to this Project" ),
                            _( "Close all editors, and switch to the selected project" ),
                            KiBitmap( BITMAPS::open_project ) );
+        popup_menu.AppendSeparator();
+    }
+
+    if( can_close_project )
+    {
+        KIUI::AddMenuItem( &popup_menu, ID_PROJECT_CLOSE, _( "Close Project" ),
+                           _( "Close the project, or remove it from the project files tree" ),
+                           KiBitmap( BITMAPS::project_close ) );
         popup_menu.AppendSeparator();
     }
 
@@ -1324,31 +1568,32 @@ PROJECT_TREE_ITEM* PROJECT_TREE_PANE::GetItemIdData( wxTreeItemId aId )
 
 wxTreeItemId PROJECT_TREE_PANE::findSubdirTreeItem( const wxString& aSubDir )
 {
-    wxString prj_dir = wxPathOnly( m_Parent->GetProjectFileName() );
+    if( !m_TreeProject )
+        return wxTreeItemId();
 
-    // If the subdir is the current working directory, return m_root
-    // in main list:
-    if( prj_dir == aSubDir )
-        return m_root;
-
-    // The subdir is in the main tree or in a subdir: Locate it
-    wxTreeItemIdValue        cookie;
-    wxTreeItemId             root_id = m_root;
-    std::stack<wxTreeItemId> subdirs_id;
-
-    wxTreeItemId child = m_TreeProject->GetFirstChild( root_id, cookie );
-
-    while( true )
+    // The subdir is looked for below the root item of every project listed in the tree pane
+    for( const wxTreeItemId& project : m_projectRoots )
     {
-        if( ! child.IsOk() )
+        PROJECT_TREE_ITEM* projectData = GetItemIdData( project );
+
+        // If the subdir is the directory of the project, return its root item
+        if( projectData && projectData->GetDir() == aSubDir )
+            return project;
+
+        // The subdir is in the project tree or in a subdir: Locate it
+        wxTreeItemIdValue        cookie;
+        wxTreeItemId             root_id = project;
+        std::stack<wxTreeItemId> subdirs_id;
+
+        wxTreeItemId child = m_TreeProject->GetFirstChild( root_id, cookie );
+
+        while( true )
         {
-            if( subdirs_id.empty() )    // all items were explored
+            if( !child.IsOk() )
             {
-                root_id = child;          // Not found: return an invalid wxTreeItemId
-                break;
-            }
-            else
-            {
+                if( subdirs_id.empty() )    // all items of this project were explored
+                    break;
+
                 root_id = subdirs_id.top();
                 subdirs_id.pop();
                 child = m_TreeProject->GetFirstChild( root_id, cookie );
@@ -1356,27 +1601,24 @@ wxTreeItemId PROJECT_TREE_PANE::findSubdirTreeItem( const wxString& aSubDir )
                 if( !child.IsOk() )
                     continue;
             }
-        }
 
-        PROJECT_TREE_ITEM* itemData = GetItemIdData( child );
+            PROJECT_TREE_ITEM* itemData = GetItemIdData( child );
 
-        if( itemData && ( itemData->GetType() == TREE_FILE_TYPE::DIRECTORY ) )
-        {
-            if( itemData->GetFileName() == aSubDir )    // Found!
+            if( itemData && ( itemData->GetType() == TREE_FILE_TYPE::DIRECTORY ) )
             {
-                root_id = child;
-                break;
+                if( itemData->GetFileName() == aSubDir )    // Found!
+                    return child;
+
+                // child is a subdir, push in list to explore it later
+                if( itemData->IsPopulated() )
+                    subdirs_id.push( child );
             }
 
-            // child is a subdir, push in list to explore it later
-            if( itemData->IsPopulated() )
-                subdirs_id.push( child );
+            child = m_TreeProject->GetNextChild( root_id, cookie );
         }
-
-        child = m_TreeProject->GetNextChild( root_id, cookie );
     }
 
-    return root_id;
+    return wxTreeItemId();
 }
 
 
@@ -1455,6 +1697,19 @@ void PROJECT_TREE_PANE::onFileSystemEvent( wxFileSystemWatcherEvent& event )
             }
             kid = m_TreeProject->GetNextChild( root_id, cookie );
         }
+
+        // The file of a project which is only listed in the tree was removed: drop it
+        if( root_id != m_root && isProjectRoot( root_id ) )
+        {
+            PROJECT_TREE_ITEM* rootData = GetItemIdData( root_id );
+
+            if( rootData && rootData->GetFileName() == fn )
+            {
+                m_Parent->RemoveProjectFromTree( fn );
+                ReCreateTreePrj();
+            }
+        }
+
         break;
 
     case wxFSW_EVENT_RENAME :
@@ -1512,9 +1767,9 @@ void PROJECT_TREE_PANE::FileWatcherReset()
 {
     m_watcherNeedReset = false;
 
+#if defined( _WIN32 )
     wxString prj_dir = wxPathOnly( m_Parent->GetProjectFileName() );
 
-#if defined( _WIN32 )
     if( KIPLATFORM::ENV::IsNetworkPath( prj_dir ) )
     {
         // Due to a combination of a bug in SAMBA sending bad change event IDs and wxWidgets
@@ -1582,42 +1837,58 @@ void PROJECT_TREE_PANE::FileWatcherReset()
         }
     }
 
-    // We can see wxString under a debugger, not a wxFileName
-    wxFileName fn;
-    fn.AssignDir( prj_dir );
-    fn.DontFollowLink();
-
     // Add directories which should be monitored.
     // under windows, we add the curr dir and all subdirs
     // under unix, we add only the curr dir and the populated subdirs
     // see  http://docs.wxwidgets.org/trunk/classwx_file_system_watcher.htm
     // under unix, the file watcher needs more work to be efficient
     // moreover, under wxWidgets 2.9.4, AddTree does not work properly.
+    // Every project listed in the tree pane is monitored, starting with its own directory.
+
+    std::vector<wxString> projectDirs;
+
+    for( const wxTreeItemId& project : m_projectRoots )
     {
+        if( PROJECT_TREE_ITEM* projectData = GetItemIdData( project ) )
+            projectDirs.push_back( projectData->GetDir() );
+    }
+
+    // We can see wxString under a debugger, not a wxFileName
+    wxFileName fn;
+
+    for( const wxString& projectDir : projectDirs )
+    {
+        if( projectDir.empty() )
+            continue;
+
+#if defined( _WIN32 )
+        // See the network path comment above
+        if( KIPLATFORM::ENV::IsNetworkPath( projectDir ) )
+            continue;
+#endif
+
+        fn.AssignDir( projectDir );
+        fn.DontFollowLink();
+
         wxLogNull logNo;    // avoid log messages
 #ifdef __WINDOWS__
-        if( ! m_watcher->AddTree( fn ) )
-        {
-            wxLogTrace( tracePathsAndFiles, "%s: failed to add '%s'\n", __func__,
-                        TO_UTF8( fn.GetFullPath() ) );
-            return;
-        }
-    }
+        if( !m_watcher->AddTree( fn ) )
 #else
         if( !m_watcher->Add( fn ) )
+#endif
         {
             wxLogTrace( tracePathsAndFiles, "%s: failed to add '%s'\n", __func__,
                         TO_UTF8( fn.GetFullPath() ) );
-            return;
         }
     }
 
+#ifndef __WINDOWS__
     if( m_TreeProject->IsEmpty() )
         return;
 
-    // Add subdirs
+    // Add subdirs, below every listed project
     wxTreeItemIdValue  cookie;
-    wxTreeItemId       root_id = m_root;
+    wxTreeItemId       root_id = m_TreeProject->GetRootItem();
 
     std::stack < wxTreeItemId > subdirs_id;
 
@@ -1699,6 +1970,8 @@ void PROJECT_TREE_PANE::EmptyTreePrj()
     shutdownFileWatcher();
 
     m_TreeProject->DeleteAllItems();
+    m_root = wxTreeItemId();
+    m_projectRoots.clear();
 
     if( m_TreeProject->GetGitRepo() )
     {
@@ -1914,7 +2187,10 @@ static bool promptForGitCredentials( wxWindow* aParent, KIGIT_COMMON* aCommon )
 
 void PROJECT_TREE_PANE::onGitInitializeProject( wxCommandEvent& aEvent )
 {
-    PROJECT_TREE_ITEM* tree_data = GetItemIdData( m_TreeProject->GetRootItem() );
+    PROJECT_TREE_ITEM* tree_data = GetItemIdData( m_root );
+
+    if( !tree_data )
+        return;
 
     wxString dir = tree_data->GetDir();
 
@@ -2299,7 +2575,8 @@ void PROJECT_TREE_PANE::onGitRemoveVCS( wxCommandEvent& aEvent )
 
         // Clear all item states to remove git status icons
         std::stack<wxTreeItemId> items;
-        items.push( m_TreeProject->GetRootItem() );
+        if( m_root.IsOk() )
+            items.push( m_root );
 
         while( !items.empty() )
         {
@@ -2365,8 +2642,12 @@ void PROJECT_TREE_PANE::updateGitStatusIcons()
         return;
     }
 
+    // Status icons are shown for the active project only
+    if( !m_root.IsOk() )
+        return;
+
     std::stack<wxTreeItemId> items;
-    items.push(m_TreeProject->GetRootItem());
+    items.push( m_root );
 
     while( !items.empty() )
     {
@@ -2392,9 +2673,9 @@ void PROJECT_TREE_PANE::updateGitStatusIcons()
         }
     }
 
-    if( !m_gitCurrentBranchName.empty() )
+    if( !m_gitCurrentBranchName.empty() && m_root.IsOk() )
     {
-        wxTreeItemId kid = m_TreeProject->GetRootItem();
+        wxTreeItemId kid = m_root;
         PROJECT_TREE_ITEM* rootItem = GetItemIdData( kid );
 
         if( rootItem )
@@ -2427,7 +2708,8 @@ void PROJECT_TREE_PANE::updateTreeCache()
         return;
     }
 
-    wxTreeItemId kid = m_TreeProject->GetRootItem();
+    // The cache is used for the active project only
+    wxTreeItemId kid = m_root;
 
     if( !kid.IsOk() )
         return;

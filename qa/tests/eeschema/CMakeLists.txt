@@ -43,6 +43,7 @@ include_directories(
     )
 
 set( QA_EESCHEMA_SRCS
+    test_altium_export.cpp
     # need the mock Pgm for many functions
     ${CMAKE_SOURCE_DIR}/qa/mocks/kicad/common_mocks.cpp
 

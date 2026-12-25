@@ -216,6 +216,8 @@ public:
 
     virtual ~APP_SETTINGS_BASE() {}
 
+    bool LoadFromFile( const wxString& aDirectory = "" ) override;
+
     virtual bool MigrateFromLegacy( wxConfigBase* aCfg ) override;
 
     const std::vector<GRID> DefaultGridSizeList() const;

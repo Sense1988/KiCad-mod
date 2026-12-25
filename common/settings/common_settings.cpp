@@ -276,16 +276,16 @@ COMMON_SETTINGS::COMMON_SETTINGS() :
             &m_Input.zoom_speed_auto, true ) );
 
     m_params.emplace_back( new PARAM<int>( "input.scroll_modifier_zoom",
-            &m_Input.scroll_modifier_zoom, 0 ) );
+            &m_Input.scroll_modifier_zoom, WXK_CONTROL ) );
 
     m_params.emplace_back( new PARAM<int>( "input.scroll_modifier_pan_h",
-            &m_Input.scroll_modifier_pan_h, WXK_CONTROL ) );
+            &m_Input.scroll_modifier_pan_h, WXK_SHIFT ) );
 
     m_params.emplace_back( new PARAM<int>( "input.scroll_modifier_pan_v",
-            &m_Input.scroll_modifier_pan_v, WXK_SHIFT ) );
+            &m_Input.scroll_modifier_pan_v, 0 ) );
 
     m_params.emplace_back( new PARAM<int>( "input.motion_pan_modifier",
-            &m_Input.motion_pan_modifier, 0 ) );
+            &m_Input.motion_pan_modifier, WXK_SHIFT ) );
 
     m_params.emplace_back( new PARAM<bool>( "input.reverse_scroll_zoom",
             &m_Input.reverse_scroll_zoom, false ) );
@@ -335,6 +335,9 @@ COMMON_SETTINGS::COMMON_SETTINGS() :
 #ifdef __WXMAC__
     m_params.emplace_back( new PARAM<wxString>( "system.text_editor",
             &m_System.text_editor, wxS( "/usr/bin/open -e" ) ) );
+#elif defined( __WINDOWS__ )
+    m_params.emplace_back( new PARAM<wxString>( "system.text_editor",
+            &m_System.text_editor, wxS( "C:\\Program Files\\Notepad3\\Notepad3.exe" ) ) );
 #else
     m_params.emplace_back( new PARAM<wxString>( "system.text_editor",
             &m_System.text_editor, wxS( "" ) ) );
@@ -376,10 +379,10 @@ COMMON_SETTINGS::COMMON_SETTINGS() :
             &m_DoNotShowAgain.scaled_3d_models_warning, false ) );
 
     m_params.emplace_back( new PARAM<bool>( "do_not_show_again.data_collection_prompt",
-            &m_DoNotShowAgain.data_collection_prompt, false ) );
+            &m_DoNotShowAgain.data_collection_prompt, true ) );
 
     m_params.emplace_back( new PARAM<bool>( "do_not_show_again.update_check_prompt",
-            &m_DoNotShowAgain.update_check_prompt, false ) );
+            &m_DoNotShowAgain.update_check_prompt, true ) );
 
     m_params.emplace_back( new PARAM<bool>( "do_not_show_again.migrate_wrl_prompt",
             &m_DoNotShowAgain.migrate_wrl_prompt, false ) );
@@ -478,7 +481,7 @@ COMMON_SETTINGS::COMMON_SETTINGS() :
             &m_Api.python_interpreter, wxS( "" ) ) );
 
     m_params.emplace_back( new PARAM<bool>( "api.enable_server",
-            &m_Api.enable_server, false ) );
+            &m_Api.enable_server, true ) );
 
     m_params.emplace_back( new PARAM_LAMBDA<nlohmann::json>( "dialog.controls",
             [&]() -> nlohmann::json
@@ -552,10 +555,10 @@ bool COMMON_SETTINGS::migrateSchema0to1()
     }
     else
     {
-        ( *m_internals )[nlohmann::json::json_pointer( "/input/horizontal_pan" )] = false;
-        ( *m_internals )[nlohmann::json::json_pointer( "/input/scroll_modifier_pan_h" )] = WXK_CONTROL;
-        ( *m_internals )[nlohmann::json::json_pointer( "/input/scroll_modifier_pan_v" )] = WXK_SHIFT;
-        ( *m_internals )[nlohmann::json::json_pointer( "/input/scroll_modifier_zoom" )] = 0;
+        ( *m_internals )[nlohmann::json::json_pointer( "/input/horizontal_pan" )] = true;
+        ( *m_internals )[nlohmann::json::json_pointer( "/input/scroll_modifier_pan_h" )] = WXK_SHIFT;
+        ( *m_internals )[nlohmann::json::json_pointer( "/input/scroll_modifier_pan_v" )] = 0;
+        ( *m_internals )[nlohmann::json::json_pointer( "/input/scroll_modifier_zoom" )] = WXK_CONTROL;
     }
 
     return true;

@@ -73,6 +73,7 @@ set( EESCHEMA_SCH_IO
     # Altium IO plugin
     sch_io/altium/altium_parser_sch.cpp
     sch_io/altium/sch_io_altium.cpp
+    sch_io/altium/altium_sch_exporter.cpp
 
     # Cadstar IO plugin
     sch_io/cadstar/cadstar_sch_archive_loader.cpp

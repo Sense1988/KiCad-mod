@@ -280,24 +280,24 @@ LSEQ LSET::TechAndUserUIOrder() const
     ret.reserve( 32 );
 
     ret = Seq( {
-        F_Adhes,
-        B_Adhes,
         F_Paste,
         B_Paste,
         F_SilkS,
         B_SilkS,
         F_Mask,
         B_Mask,
-        Dwgs_User,
-        Cmts_User,
-        Eco1_User,
-        Eco2_User,
-        Edge_Cuts,
-        Margin,
-        F_CrtYd,
-        B_CrtYd,
-        F_Fab,
-        B_Fab
+        Edge_Cuts,    // Keep-Out Layer
+        F_Adhes,      // Top Adhesive
+        B_Adhes,      // Bottom Adhesive
+        Margin,       // Mechanical 1
+        Dwgs_User,    // Mechanical 2
+        Cmts_User,    // Mechanical 3
+        Eco1_User,    // Mechanical 4
+        Eco2_User,    // Mechanical 5
+        F_CrtYd,      // Mechanical 6
+        B_CrtYd,      // Mechanical 7
+        F_Fab,        // Mechanical 8
+        B_Fab         // Mechanical 9
     } );
 
     for( auto it = non_copper_layers_begin(); it != non_copper_layers_end(); ++it )

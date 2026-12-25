@@ -58,6 +58,8 @@
 #include <sch_design_block_pane.h>
 #include <sch_edit_frame.h>
 #include <sch_io/kicad_sexpr/sch_io_kicad_sexpr.h>
+#include <sch_io/altium/altium_sch_exporter.h>
+#include <iterator>
 #include <sch_bitmap.h>
 #include <sch_group.h>
 #include <sch_line.h>
@@ -100,6 +102,7 @@
 #include <gal/cairo/cairo_print.h>
 #include <wx/ffile.h>
 #include <wx/filefn.h>
+#include <wx/process.h>
 #include <wx/mstream.h>
 #include <wx/clipbrd.h>
 #include <wx/imagpng.h>
@@ -3576,6 +3579,7 @@ void SCH_EDITOR_CONTROL::setTransitions()
     Go( &SCH_EDITOR_CONTROL::UpdatePCB,               ACTIONS::updatePcbFromSchematic.MakeEvent() );
     Go( &SCH_EDITOR_CONTROL::UpdateFromPCB,           ACTIONS::updateSchematicFromPcb.MakeEvent() );
     Go( &SCH_EDITOR_CONTROL::ExportNetlist,           SCH_ACTIONS::exportNetlist.MakeEvent() );
+    Go( &SCH_EDITOR_CONTROL::ExportAltiumSchDoc,      SCH_ACTIONS::exportAltiumSchDoc.MakeEvent() );
     Go( &SCH_EDITOR_CONTROL::GenerateBOM,             SCH_ACTIONS::generateBOM.MakeEvent() );
     Go( &SCH_EDITOR_CONTROL::GenerateBOMLegacy,       SCH_ACTIONS::generateBOMLegacy.MakeEvent() );
     Go( &SCH_EDITOR_CONTROL::DrawSheetOnClipboard,    SCH_ACTIONS::drawSheetOnClipboard.MakeEvent() );
@@ -3613,4 +3617,90 @@ void SCH_EDITOR_CONTROL::setTransitions()
     Go( &SCH_EDITOR_CONTROL::AddVariant,              SCH_ACTIONS::addVariant.MakeEvent() );
     Go( &SCH_EDITOR_CONTROL::RemoveVariant,           SCH_ACTIONS::removeVariant.MakeEvent() );
     Go( &SCH_EDITOR_CONTROL::EditVariantDescription, SCH_ACTIONS::editVariantDescription.MakeEvent() );
+}
+
+
+/* Export the current schematic to a native Altium Designer schematic file.  The kind of
+ * file, and where it is saved, are chosen in the dialog. */
+int SCH_EDITOR_CONTROL::ExportAltiumSchDoc( const TOOL_EVENT& aEvent )
+{
+    SCH_SCREEN* screen = m_frame->GetScreen();
+
+    if( !screen )
+        return 0;
+
+    wxString src = screen->GetFileName();
+
+    if( src.IsEmpty() )
+    {
+        wxMessageBox( _( "Please save the schematic before exporting to Altium." ),
+                      _( "Export Altium SchDoc" ), wxOK | wxICON_INFORMATION, m_frame );
+        return 0;
+    }
+
+    m_frame->SaveProject( false );
+
+    // Every file type proposed by the dialog goes with a format and a file extension
+    struct FORMAT
+    {
+        wxString                      label;
+        wxString                      extension;
+        ALTIUM::ALTIUM_SCH_FORMAT     format;
+    };
+
+    const FORMAT formats[] =
+            {
+                    { _( "Altium schematic document" ), wxS( "SchDoc" ),
+                      ALTIUM::ALTIUM_SCH_FORMAT::BINARY_5 },
+                    { _( "Altium schematic document, ASCII" ), wxS( "SchDoc" ),
+                      ALTIUM::ALTIUM_SCH_FORMAT::ASCII },
+                    { _( "Altium schematic document, version 4" ), wxS( "SchDoc" ),
+                      ALTIUM::ALTIUM_SCH_FORMAT::BINARY_4 },
+                    { _( "Altium schematic template" ), wxS( "SchDot" ),
+                      ALTIUM::ALTIUM_SCH_FORMAT::TEMPLATE },
+            };
+
+    wxString wildcards;
+
+    for( const FORMAT& candidate : formats )
+    {
+        if( !wildcards.IsEmpty() )
+            wildcards << wxS( "|" );
+
+        wildcards << candidate.label << wxS( " (*." ) << candidate.extension << wxS( ")|*." )
+                  << candidate.extension;
+    }
+
+    wxFileName srcFn( src );
+    wxFileDialog dlg( m_frame, _( "Export Altium SchDoc" ), srcFn.GetPath(),
+                      srcFn.GetName() + wxS( ".SchDoc" ), wildcards,
+                      wxFD_SAVE | wxFD_OVERWRITE_PROMPT );
+
+    if( dlg.ShowModal() == wxID_CANCEL )
+        return 0;
+
+    int filter = dlg.GetFilterIndex();
+
+    if( filter < 0 || static_cast<size_t>( filter ) >= std::size( formats ) )
+        filter = 0;
+
+    const FORMAT& chosen = formats[static_cast<size_t>( filter)];
+
+    wxString out = dlg.GetPath();
+
+    // The extension tells the kind of the file to Altium
+    if( wxFileName( out ).GetExt().IsEmpty() )
+        out += wxS( "." ) + chosen.extension;
+
+    wxString err;
+    bool ok = ALTIUM::ExportSchDoc( screen, out, &err, chosen.format );
+
+    if( ok && wxFileExists( out ) )
+        wxMessageBox( _( "Exported to:\n" ) + out, _( "Export Altium SchDoc" ),
+                      wxOK | wxICON_INFORMATION, m_frame );
+    else
+        wxMessageBox( _( "Altium export failed.\n" ) + err,
+                      _( "Export Altium SchDoc" ), wxOK | wxICON_ERROR, m_frame );
+
+    return 0;
 }

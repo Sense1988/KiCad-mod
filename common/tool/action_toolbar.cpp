@@ -213,7 +213,10 @@ ACTION_TOOLBAR::ACTION_TOOLBAR( EDA_BASE_FRAME* parent, wxWindowID id, const wxP
         m_paletteTimer( nullptr ),
         m_auiManager( nullptr ),
         m_toolManager( parent->GetToolManager() ),
-        m_palette( nullptr )
+        m_palette( nullptr ),
+        m_scrollConfig( nullptr ),
+        m_scrollOffset( 0 ),
+        m_scrollAtEnd( false )
 {
     m_paletteTimer = new wxTimer( this );
 
@@ -224,6 +227,7 @@ ACTION_TOOLBAR::ACTION_TOOLBAR( EDA_BASE_FRAME* parent, wxWindowID id, const wxP
     Connect( wxEVT_RIGHT_UP, wxMouseEventHandler( ACTION_TOOLBAR::onRightUp ), nullptr, this );
     Connect( wxEVT_AUITOOLBAR_BEGIN_DRAG, wxAuiToolBarEventHandler( ACTION_TOOLBAR::onItemDrag ), nullptr, this );
     Connect( wxEVT_LEFT_DOWN, wxMouseEventHandler( ACTION_TOOLBAR::onMouseClick ), nullptr, this );
+    Connect( wxEVT_MOUSEWHEEL, wxMouseEventHandler( ACTION_TOOLBAR::onMouseWheel ), nullptr, this );
     Connect( wxEVT_LEFT_UP, wxMouseEventHandler( ACTION_TOOLBAR::onMouseClick ), nullptr, this );
     Connect( m_paletteTimer->GetId(), wxEVT_TIMER, wxTimerEventHandler( ACTION_TOOLBAR::onTimerDone ), nullptr, this );
 
@@ -317,6 +321,85 @@ static const std::string& groupSelectionKey( const std::vector<const TOOL_ACTION
 
 
 void ACTION_TOOLBAR::ApplyConfiguration( const TOOLBAR_CONFIGURATION& aConfig )
+{
+    m_scrollConfig = std::make_unique<TOOLBAR_CONFIGURATION>( aConfig );
+    m_scrollOffset = 0;
+    m_scrollAtEnd = false;
+
+    doApplyConfiguration( aConfig );
+}
+
+
+void ACTION_TOOLBAR::onMouseWheel( wxMouseEvent& aEvent )
+{
+    // Only a vertical toolbar whose tools do not all fit scrolls: a wheel notch moves the
+    // list by one tool
+    if( !m_scrollConfig || !( GetWindowStyle() & wxAUI_TB_VERTICAL )
+        || aEvent.GetWheelRotation() == 0 || m_scrollConfig->m_toolbarItems.size() < 2 )
+    {
+        aEvent.Skip();
+        return;
+    }
+
+    // A toolbar showing all of its tools does not scroll: the wheel belongs to the canvas
+    if( m_scrollOffset == 0 && GetToolBarFits() )
+    {
+        aEvent.Skip();
+        return;
+    }
+
+    const int count = static_cast<int>( m_scrollConfig->m_toolbarItems.size() );
+    const int direction = aEvent.GetWheelRotation() > 0 ? -1 : 1;
+    const int newOffset = m_scrollOffset + direction;
+
+    // The list stops at both ends and does not wrap around
+    if( newOffset < 0 || newOffset >= count || ( direction > 0 && m_scrollAtEnd ) )
+        return;
+
+    m_scrollOffset = newOffset;
+
+    TOOLBAR_CONFIGURATION scrolled;
+
+    for( int ii = m_scrollOffset; ii < count; ++ii )
+        scrolled.m_toolbarItems.push_back( m_scrollConfig->m_toolbarItems[ii] );
+
+    // The height the toolbar has in its pane is the room the tools have: it must stay
+    // the same while scrolling, above the status bar
+    const int toolbarHeight = GetSize().y;
+
+    // Only the toolbar itself is redrawn: freezing the whole window would repaint every
+    // other pane (the appearance panel among them) on each wheel notch
+    Freeze();
+
+    doApplyConfiguration( scrolled );
+
+    // Realize() grows the toolbar to fit all of its tools: put it back to the height it
+    // had in its pane.  The toolbar is resized on its own so that the other panes (the
+    // appearance panel among them) are not laid out again and do not flicker.
+    if( toolbarHeight > FromDIP( 40 ) )
+    {
+        SetMinSize( wxDefaultSize );
+        SetMaxSize( wxSize( -1, toolbarHeight ) );
+        SetSize( wxSize( GetSize().x, toolbarHeight ) );
+        KiRealize();
+        SetSize( wxSize( GetSize().x, toolbarHeight ) );
+    }
+    else if( m_auiManager )
+    {
+        m_auiManager->Update();
+    }
+
+    // The last tool is in view: scrolling stops here
+    if( direction > 0 )
+        m_scrollAtEnd = GetToolBarFits();
+    else
+        m_scrollAtEnd = false;
+
+    Thaw();
+}
+
+
+void ACTION_TOOLBAR::doApplyConfiguration( const TOOLBAR_CONFIGURATION& aConfig )
 {
     wxASSERT( GetParent() );
 

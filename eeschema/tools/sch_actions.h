@@ -186,6 +186,7 @@ public:
     static TOOL_ACTION showPcbNew;
     static TOOL_ACTION importFPAssignments;
     static TOOL_ACTION exportNetlist;
+    static TOOL_ACTION exportAltiumSchDoc;
     static TOOL_ACTION generateBOM;
     static TOOL_ACTION generateBOMLegacy;
     static TOOL_ACTION generateBOMExternal;

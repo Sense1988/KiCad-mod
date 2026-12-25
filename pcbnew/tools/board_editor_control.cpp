@@ -83,8 +83,11 @@
 #include <wildcards_and_files_ext.h>
 #include <drawing_sheet/ds_proxy_undo_item.h>
 #include <footprint_edit_frame.h>
+#include <pcb_io/altium/altium_pcb_exporter.h>
 #include <wx/filedlg.h>
 #include <wx/msgdlg.h>
+#include <wx/filefn.h>
+#include <wx/process.h>
 #include <wx/log.h>
 
 #include <widgets/legacyfiledlg_netlist_options.h>
@@ -2331,6 +2334,7 @@ void BOARD_EDITOR_CONTROL::setTransitions()
     Go( &BOARD_EDITOR_CONTROL::ExportSTEP,             PCB_ACTIONS::exportSTEP.MakeEvent() );
     Go( &BOARD_EDITOR_CONTROL::ExportCmpFile,          PCB_ACTIONS::exportCmpFile.MakeEvent() );
     Go( &BOARD_EDITOR_CONTROL::ExportHyperlynx,        PCB_ACTIONS::exportHyperlynx.MakeEvent() );
+    Go( &BOARD_EDITOR_CONTROL::ExportAltiumPcbDoc,     PCB_ACTIONS::exportAltiumPcbDoc.MakeEvent() );
 
     // Track & via size control
     Go( &BOARD_EDITOR_CONTROL::TrackWidthInc,          PCB_ACTIONS::trackWidthInc.MakeEvent() );
@@ -2385,4 +2389,61 @@ void BOARD_EDITOR_CONTROL::setTransitions()
     Go( &BOARD_EDITOR_CONTROL::ChangeLineMode,        PCB_ACTIONS::lineMode90.MakeEvent() );
     Go( &BOARD_EDITOR_CONTROL::ChangeLineMode,        PCB_ACTIONS::lineMode45.MakeEvent() );
     Go( &BOARD_EDITOR_CONTROL::OnAngleSnapModeChanged,PCB_ACTIONS::angleSnapModeChanged.MakeEvent() );
+}
+
+
+/* Export the current board to native Altium Designer .PcbDoc format. */
+int BOARD_EDITOR_CONTROL::ExportAltiumPcbDoc( const TOOL_EVENT& aEvent )
+{
+    BOARD* board = m_frame->GetBoard();
+    wxString src = board->GetFileName();
+
+    if( src.IsEmpty() )
+    {
+        wxMessageBox( _( "Please save the board before exporting to Altium." ),
+                      _( "Export Altium PcbDoc" ), wxOK | wxICON_INFORMATION, m_frame );
+        return 0;
+    }
+
+    m_frame->SaveBoard( false );
+
+    wxFileName srcFn( src );
+    wxString defaultName = srcFn.GetName() + ".PcbDoc";
+
+    const wxString wildcard =
+            "PCB Binary Files (*.PcbDoc)|*.PcbDoc|"
+            "PCB 5.0 Binary File (*.PcbDoc)|*.PcbDoc|"
+            "PCB ASCII File (*.PcbDoc)|*.PcbDoc";
+
+    wxFileDialog dlg( m_frame, _( "Export Altium PcbDoc" ), srcFn.GetPath(), defaultName,
+                      wildcard, wxFD_SAVE | wxFD_OVERWRITE_PROMPT );
+
+    if( dlg.ShowModal() == wxID_CANCEL )
+        return 0;
+
+    wxString out = dlg.GetPath();
+
+    if( wxFileName( out ).GetExt().IsEmpty() )
+        out += ".PcbDoc";
+
+    ALTIUM::ALTIUM_PCB_FORMAT format = ALTIUM::ALTIUM_PCB_FORMAT::BINARY_6;
+
+    switch( dlg.GetFilterIndex() )
+    {
+    case 1: format = ALTIUM::ALTIUM_PCB_FORMAT::BINARY_5; break;
+    case 2: format = ALTIUM::ALTIUM_PCB_FORMAT::ASCII;    break;
+    default: break;
+    }
+
+    wxString err;
+    bool ok = ALTIUM::ExportPcbDoc( board, out, &err, format );
+
+    if( ok && wxFileExists( out ) )
+        wxMessageBox( _( "Exported to:\n" ) + out, _( "Export Altium PcbDoc" ),
+                      wxOK | wxICON_INFORMATION, m_frame );
+    else
+        wxMessageBox( _( "Altium export failed.\n" ) + err,
+                      _( "Export Altium PcbDoc" ), wxOK | wxICON_ERROR, m_frame );
+
+    return 0;
 }

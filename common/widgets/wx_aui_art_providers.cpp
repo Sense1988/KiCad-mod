@@ -311,8 +311,8 @@ WX_AUI_DOCK_ART::WX_AUI_DOCK_ART() :
     // Use normal control font, wx likes to use "small"
     m_captionFont = *wxNORMAL_FONT;
 
-    // Increase the box the caption rests in size a bit
-    m_captionSize = ( wxNORMAL_FONT->GetPointSize() * 7 ) / 4 + 6;
+    // Room for the font plus a comfortable padding, scaled with the display
+    m_captionSize = wxWindow::FromDIP( 26, nullptr );
 #endif
 
     SetColour( wxAUI_DOCKART_ACTIVE_CAPTION_TEXT_COLOUR,
